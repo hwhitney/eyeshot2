@@ -33,6 +33,7 @@ var server_name := ""
 var local_name := "OPERATOR"
 ## The head this player chose (a key of HEADS).
 var local_head := "a"
+const Cosmetics := preload("res://src/cosmetics/cosmetics.gd")
 ## peer id -> { "name": String, "head": String }
 var players: Dictionary = {}
 ## Host choices for the match. Set before hosting (menu or command line).
@@ -81,7 +82,7 @@ func host(p_port: int = DEFAULT_PORT, dedicated: bool = false) -> Error:
 		server_name = ("%s (dedicated)" % machine) if not machine.is_empty() else "Dedicated server"
 	else:
 		server_name = "%s's game" % clean_name(local_name)
-		players[1] = {"name": clean_name(local_name), "head": clean_head(local_head)}
+		players[1] = {"name": clean_name(local_name), "head": clean_head(local_head), "hat": Cosmetics.clean_hat(Prefs.hat)}
 		joined.emit()
 	roster_changed.emit()
 	return OK
@@ -111,7 +112,10 @@ func add_bot(bot_name: String) -> int:
 	var id := -1
 	while players.has(id):
 		id -= 1
-	players[id] = {"name": bot_name, "bot": true, "head": HEADS.keys()[absi(id) % HEADS.size()]}
+	# Robots dress up too: most of them wear something.
+	var hats: Array = Cosmetics.HATS.keys()
+	players[id] = {"name": bot_name, "bot": true, "head": HEADS.keys()[absi(id) % HEADS.size()],
+		"hat": hats[(absi(id) * 7 + bot_name.length()) % hats.size()] if absi(id) % 4 != 0 else ""}
 	_send_roster()
 	roster_changed.emit()
 	return id
@@ -133,6 +137,11 @@ func level_id() -> String:
 
 static func clean_head(raw: String) -> String:
 	return raw if HEADS.has(raw) else "a"
+
+
+## The hat a player in the roster wears, or "".
+func hat_of(id: int) -> String:
+	return Cosmetics.clean_hat(str(players.get(id, {}).get("hat", "")))
 
 
 ## The head of a player in the roster.
@@ -173,7 +182,8 @@ func _hello(info: Dictionary) -> void:
 		_refuse(id, "SERVER FULL\n%d of %d operators connected." % [players.size(), MAX_PLAYERS])
 		return
 
-	players[id] = {"name": clean_name(str(info.get("name", ""))), "head": clean_head(str(info.get("head", "a")))}
+	players[id] = {"name": clean_name(str(info.get("name", ""))), "head": clean_head(str(info.get("head", "a"))),
+		"hat": Cosmetics.clean_hat(str(info.get("hat", "")))}
 	print("[net] %s joined as peer %d" % [players[id]["name"], id])
 	_welcome.rpc_id(id, {"players": players, "server_name": server_name, "version": BuildInfo.version,
 		"scope_sway": bool(settings.get("scope_sway", true)), "level": level_id()})
@@ -258,6 +268,7 @@ func _on_connected_to_server() -> void:
 		"protocol": BuildInfo.PROTOCOL,
 		"name": clean_name(local_name),
 		"head": clean_head(local_head),
+		"hat": Cosmetics.clean_hat(Prefs.hat),
 	})
 
 

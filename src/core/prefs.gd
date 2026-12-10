@@ -12,6 +12,14 @@ var fov := 75.0             ## vertical field of view, degrees
 var brightness := 1.0       ## world brightness; never touches the HUD
 var volume := 1.0           ## master volume, 0..1
 var fullscreen := false
+## Company in-jokes scattered about (board scribbles, crate stencils, kiosk quirks). Off hides them all.
+var easter_eggs := true
+## Cosmetics: what is worn, what is owned ("hat:crown", "spray:blink") and how many knock-outs to the next loot drop.
+var hat := ""
+var spray := "wordmark"
+var owned: Array = []
+var loot_in := 3
+const SAVED: Array[String] = ["sensitivity", "fov", "brightness", "volume", "fullscreen", "easter_eggs", "hat", "spray", "owned", "loot_in"]
 
 
 func _ready() -> void:
@@ -22,6 +30,14 @@ func _ready() -> void:
 		brightness = clampf(float(cfg.get_value(SECTION, "brightness", brightness)), 0.6, 1.6)
 		volume = clampf(float(cfg.get_value(SECTION, "volume", volume)), 0.0, 1.0)
 		fullscreen = bool(cfg.get_value(SECTION, "fullscreen", fullscreen))
+		easter_eggs = bool(cfg.get_value(SECTION, "easter_eggs", easter_eggs))
+		hat = str(cfg.get_value(SECTION, "hat", hat))
+		spray = str(cfg.get_value(SECTION, "spray", spray))
+		owned = Array(cfg.get_value(SECTION, "owned", owned))
+		loot_in = int(cfg.get_value(SECTION, "loot_in", loot_in))
+	for starter: String in preload("res://src/cosmetics/cosmetics.gd").STARTERS:
+		if not owned.has(starter):
+			owned.append(starter)
 	_apply()
 
 
@@ -31,7 +47,7 @@ func put(key: StringName, value: Variant) -> void:
 	_apply()
 	var cfg := ConfigFile.new()
 	cfg.load(PATH)          # keep the other sections (player name, last address)
-	for k: String in ["sensitivity", "fov", "brightness", "volume", "fullscreen"]:
+	for k: String in SAVED:
 		cfg.set_value(SECTION, k, get(k))
 	cfg.save(PATH)
 	changed.emit()

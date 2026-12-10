@@ -21,6 +21,11 @@ const BoltFx := preload("res://src/fx/bolt_fx.gd")
 const Ragdoll := preload("res://src/fx/ragdoll.gd")
 const PropServer := preload("res://src/game/prop_server.gd")
 const PropFx := preload("res://src/props/prop_fx.gd")
+const Cosmetics := preload("res://src/cosmetics/cosmetics.gd")
+const LootDrop := preload("res://src/cosmetics/loot_drop.gd")
+const SPRAY_REACH := 4.5
+const SPRAY_EVERY_MS := 900
+const SPRAYS_KEPT := 24
 const Eyebot := preload("res://src/characters/eyebot.gd")
 const Viewmodel := preload("res://src/player/viewmodel.gd")
 const VisionRig := preload("res://src/vision/vision_rig.gd")
@@ -120,6 +125,9 @@ var bolt_spread := 0.0
 var _flex_clock := 0.0
 const FLEX_PERIOD_S := 1.3        # one full breath of the line, wide to narrow and back
 const AXIS_TURN_DEG_S := 150.0    # how fast right mouse turns it
+var _spray_ready := 0
+var _spray_last: Dictionary = {}     # server: peer id -> when they last sprayed
+var _sprays: Array = []
 var _death_cam: Camera3D
 var _death_doll: Node3D
 var _death_killer := 0
@@ -386,6 +394,8 @@ func _update_stations(delta: float, playing: bool) -> void:
 				continue
 			if loadout.has(int(offered.slot)) and loadout[int(offered.slot)]["id"] != offered.id:
 				swap_offer = offered.id
+	if playing and alive and exam.is_empty() and Input.is_action_just_pressed(&"spray"):
+		_try_spray()
 	near_prop = -1
 	if alive and exam.is_empty() and near_station < 0 and swap_offer == &"":
 		var eye: Vector3 = local_player.camera.global_position
@@ -746,6 +756,7 @@ func _sync_remotes() -> void:
 		r.head = Net.head_of(id)
 		r.visible = false
 		add_child(r)
+		r.body.hat = Net.hat_of(id)
 		# Until cosmetics exist, everyone gets a readable colour from the 12 free ones.
 		r.body.body_color = BODY_COLORS[absi(id) % BODY_COLORS.size()]
 		_remotes[id] = r
@@ -1163,6 +1174,7 @@ func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringNam
 		return
 	if attacker == me:
 		stats["kills"] += 1
+		_count_toward_loot(_seen_pos(victim))
 		if tag == &"eyeshot":
 			hud.show_banner("EYE-SHOT KILL")
 	if victim == me:
@@ -1222,6 +1234,7 @@ func _drop_body(victim: int, attacker: int, weapon_id: StringName) -> Node3D:
 		return null
 	var doll := Ragdoll.new()
 	doll.head = Net.head_of(victim)
+	doll.hat = Net.hat_of(victim)
 	doll.body_color = BODY_COLORS[absi(victim) % BODY_COLORS.size()]
 	var from := _seen_pos(attacker) if attacker != 0 else Vector3.INF
 	var push := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
@@ -1321,6 +1334,116 @@ func _use_request(idx: int, facing: Vector3) -> void:
 		server.props.request_use(multiplayer.get_remote_sender_id(), idx, facing)
 
 
+# ---- cosmetics: sprays and loot -------------------------------------------------
+
+## Puts our spray on whatever we are looking at, if it is close enough.
+func _try_spray() -> void:
+	var now := Time.get_ticks_msec()
+	if now < _spray_ready:
+		return
+	var cam: Camera3D = local_player.camera
+	var q := PhysicsRayQueryParameters3D.create(cam.global_position, cam.global_position - cam.global_transform.basis.z * SPRAY_REACH)
+	q.collision_mask = 1
+	q.exclude = [local_player.get_rid()]
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty():
+		hud.show_notice("TOO FAR TO SPRAY — GET CLOSER TO A SURFACE")
+		return
+	_spray_ready = now + SPRAY_EVERY_MS
+	var facing: Vector3 = -cam.global_transform.basis.z
+	if server != null:
+		_spray_request(Prefs.spray, hit["position"], hit["normal"], facing)
+	else:
+		_spray_request.rpc_id(1, Prefs.spray, hit["position"], hit["normal"], facing)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _spray_request(spray: String, at: Vector3, normal: Vector3, facing: Vector3) -> void:
+	if server == null or not at.is_finite() or not normal.is_finite() or not facing.is_finite():
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if id == 0:
+		id = 1
+	var now := Time.get_ticks_msec()
+	if not server.last.has(id) or not server.state(id)["alive"] or now < int(_spray_last.get(id, 0)) + SPRAY_EVERY_MS - 100:
+		return
+	if (server.last[id]["pos"] as Vector3).distance_to(at) > SPRAY_REACH + 3.0 or normal.length_squared() < 0.5:
+		return
+	_spray_last[id] = now
+	broadcast(&"_ev_spray", [id, spray.left(24), at, normal.normalized(), facing])
+
+
+## Someone sprayed. A decal: it lies on the surface, bends round corners, and takes the room's light.
+@rpc("authority", "call_remote", "reliable")
+func _ev_spray(id: int, spray: String, at: Vector3, normal: Vector3, facing: Vector3) -> void:
+	stats["sprays"] = int(stats.get("sprays", 0)) + 1
+	if Net.is_dedicated or DisplayServer.get_name() == "headless":
+		return
+	var tex := Cosmetics.spray_texture(spray)
+	if tex == null:
+		return
+	var decal := Decal.new()
+	decal.texture_albedo = tex
+	var wide := 1.25
+	var tall := wide * float(tex.get_height()) / float(tex.get_width())
+	if tall > 1.5:
+		wide *= 1.5 / tall
+		tall = 1.5
+	decal.size = Vector3(wide, 0.5, tall)
+	decal.upper_fade = 0.02
+	decal.lower_fade = 0.02
+	decal.normal_fade = 0.3
+	decal.cull_mask = 1
+	# The decal looks down its own -Y: lay Y along the surface normal, and its
+	# Z (the picture's "down") toward the floor, or toward the sprayer on a floor.
+	var down := Vector3.DOWN
+	if absf(normal.y) > 0.8:
+		down = -Vector3(facing.x, 0.0, facing.z).normalized() * signf(normal.y)
+	var z := (down - normal * down.dot(normal)).normalized()
+	var x := normal.cross(z).normalized()
+	add_child(decal)
+	decal.global_transform = Transform3D(Basis(x, normal, z), at)
+	decal.modulate = Color(1, 1, 1, 0.0)
+	create_tween().tween_property(decal, "modulate:a", 1.0, 0.25)
+	ShotFx.burst(self, at + normal * 0.05, Color("e8e4ff"), 8)
+	_sprays.append(decal)
+	if _sprays.size() > SPRAYS_KEPT:
+		var old: Decal = _sprays.pop_front()
+		if is_instance_valid(old):
+			old.queue_free()
+
+
+## Every few knock-outs leave a loot capsule where the victim fell, for us alone.
+func _count_toward_loot(at: Vector3) -> void:
+	if at == Vector3.INF or DisplayServer.get_name() == "headless":
+		return
+	Prefs.loot_in -= 1
+	if Prefs.loot_in > 0:
+		Prefs.put(&"loot_in", Prefs.loot_in)
+		return
+	Prefs.put(&"loot_in", randi_range(3, 5))
+	var item := Cosmetics.roll(Prefs.owned)
+	if item == "":
+		return                       # they own everything
+	var drop := LootDrop.new()
+	drop.item = item
+	drop.taker = local_player
+	add_child(drop)
+	drop.global_position = at
+	drop.opened.connect(_loot_opened)
+	hud.show_notice("LOOT DROPPED — GO AND GET IT")
+
+
+func _loot_opened(item: String) -> void:
+	if not Prefs.owned.has(item):
+		Prefs.owned.append(item)
+		Prefs.put(&"owned", Prefs.owned)
+	var kind := "HAT" if item.begins_with("hat:") else "SPRAY"
+	hud.show_banner("%s %s: %s" % [Cosmetics.RARITY_NAMES[Cosmetics.item_rarity(item)], kind, Cosmetics.item_name(item)])
+	hud.show_notice("NEW %s UNLOCKED — WEAR IT FROM THE LOCKER IN THE MAIN MENU" % kind)
+	stats["loot"] = int(stats.get("loot", 0)) + 1
+
+
 ## What the E prompt says for the thing in front of us.
 func prop_prompt() -> String:
 	return str(PropServer.KINDS[props[near_prop]["kind"]][0]) if near_prop >= 0 else ""
@@ -1416,6 +1539,14 @@ func _apply_debug_args() -> void:
 	if args.has("use") and multiplayer.is_server():
 		var what := str(args["use"]).split("@")
 		get_tree().create_timer(float(what[1]) if what.size() > 1 else 2.0).timeout.connect(_dev_use.bind(StringName(what[0])))
+	# Look-dev: --spray=ID sprays it at whatever is ahead after 2 s; --loot drops a capsule ahead.
+	if args.has("spray"):
+		Prefs.spray = str(args["spray"])
+		get_tree().create_timer(2.0).timeout.connect(_try_spray)
+	if args.has("loot"):
+		Prefs.loot_in = 1
+		get_tree().create_timer(2.0).timeout.connect(func() -> void:
+			_count_toward_loot(local_player.global_position - local_player.camera.global_transform.basis.z * 3.0))
 	for hook: String in ["die", "drop"]:
 		if args.has(hook) and multiplayer.is_server():
 			var with := StringName(args.get("with", "opiagun"))

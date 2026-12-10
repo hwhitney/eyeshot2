@@ -13,6 +13,7 @@ const KEYS := {
 	&"squint": [KEY_Q],
 	&"interact": [KEY_E],
 	&"drop_aid": [KEY_G],
+	&"spray": [KEY_T],
 	&"reload": [KEY_R],
 	&"weapon_1": [KEY_1],
 	&"weapon_2": [KEY_2],

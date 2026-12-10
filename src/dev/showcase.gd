@@ -38,6 +38,42 @@ func _ready() -> void:
 	ground.material_override = floor_mat
 	add_child(ground)
 
+	# --showcase=hats: every hat, on each of the four heads in turn.
+	if "--showcase=hats" in OS.get_cmdline_user_args():
+		var _hat_head := 0
+		for raw: String in OS.get_cmdline_user_args():
+			if raw.begins_with("--head-shift="):
+				_hat_head = int(raw.substr(13))
+		var hats: Array = preload("res://src/cosmetics/cosmetics.gd").HATS.keys()
+		for i in hats.size():
+			var bot := Eyebot.new()
+			bot.head = StringName("abce"[(i + _hat_head) % 4])
+			bot.body_color = Color(["5736d9", "ff9a3a", "5eff8f", "ff5e5e", "ffce5e"][i % 5])
+			bot.hat = hats[i]
+			bot.position = Vector3(i * 1.3, 0, 0)
+			bot.rotation.y = deg_to_rad(180.0 + 18.0)
+			add_child(bot)
+			var tag := Label3D.new()
+			tag.text = str(hats[i]).to_upper()
+			tag.position = bot.position + Vector3(0, 2.72, 0)
+			tag.pixel_size = 0.0016
+			tag.outline_size = 8
+			add_child(tag)
+		var hat_cam := Camera3D.new()
+		add_child(hat_cam)
+		hat_cam.fov = 38.0
+		hat_cam.position = Vector3(5.25, 3.6, 8.2)
+		hat_cam.look_at(Vector3(5.25, 1.5, -1.0))
+		for raw: String in OS.get_cmdline_user_args():
+			if raw.begins_with("--focus="):          # --focus=N: close on four hats starting at N
+				var n := int(raw.substr(8))
+				var mid := Vector3(n * 1.3 + 1.95, 2.02, 0)
+				hat_cam.fov = 24.0
+				hat_cam.position = mid + Vector3(0.9, 0.25, 6.2)
+				hat_cam.look_at(mid)
+		hat_cam.current = true
+		return
+
 	# The heads players choose from: each stands bare, then wearing glasses,
 	# then running. --focus=N (0..3) moves in on one; without it, all four.
 	var names := ["VISOR", "BINOCULAR", "DOME", "SLAB"]

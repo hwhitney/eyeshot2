@@ -21,6 +21,7 @@ const PARTS := [
 ]
 
 var head := "a"
+var hat := ""
 var body_color := Color("5736d9")
 ## The push that knocked it down, metres per second, and where it landed on the body (world).
 var blow := Vector3.ZERO
@@ -35,6 +36,7 @@ func _ready() -> void:
 	_robot = Eyebot.new()
 	_robot.head = StringName(head)
 	_robot.weapon = &""
+	_robot.hat = hat
 	add_child(_robot)
 	_robot.body_color = body_color
 	_robot.set_process(false)             # nothing animates it now but gravity

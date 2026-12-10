@@ -26,6 +26,8 @@ func _ready() -> void:
 		BuildInfo.version = _args["fake-version"]
 	if _args.has("head"):
 		Net.local_head = Net.clean_head(_args["head"])
+	if _args.has("hat"):
+		Prefs.hat = str(_args["hat"])       # look-dev: not saved
 	if _args.has("name"):
 		Net.local_name = _args["name"]
 	# Host settings from the command line: --bots=N --bot-tier=easy|medium|hard --round-seconds=N

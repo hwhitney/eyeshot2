@@ -17,6 +17,7 @@ const LID_LOWER_SQUINT := -0.34
 const STRIDE_RATE := 2.3           ## walk-cycle radians per metre travelled
 const IRIS_CAP_RADIUS := 0.126     ## metres; matches the 31 degree cap in build_eyebot.py
 ## Weapon models as held in the hand: path, then scale (they are oversized hero props).
+const Cosmetics := preload("res://src/cosmetics/cosmetics.gd")
 const HELD := {
 	&"penlight": ["res://art/weapons/penlight/penlight.glb", 1.0],
 	&"opiagun": ["res://art/weapons/opiagun/opiagun.glb", 0.95],
@@ -61,6 +62,9 @@ var airborne := false
 var weapon: StringName = &"": set = set_weapon
 ## Worn vision aid, shown on the eye: &"", &"glasses" or &"contacts".
 var aid: StringName = &"": set = set_aid
+## The hat worn (an id from Cosmetics.HATS), or "" for none.
+var hat := "": set = set_hat
+var _hat_node: Node3D
 ## Conjunctivitis: the white of the eye goes pink.
 var pink := false: set = set_pink
 
@@ -81,6 +85,7 @@ var _hand: Array[Node3D] = []
 var _aid_rings: Array[MeshInstance3D] = []
 var _bridge: MeshInstance3D        # joins the two lenses of a pair of glasses
 
+var _hat_spin: Node3D              # a propeller, if the hat has one
 var _held: Node3D                  # the weapon model in the right hand
 var _model: Node3D
 var _marked := 0.0                 # seconds left of being outlined through walls
@@ -143,6 +148,7 @@ func _ready() -> void:
 		_eyes[0].get_parent().add_child(_bridge)
 	set_aid(aid)
 	set_weapon(weapon)
+	set_hat(hat)
 
 
 ## For a robot that has been knocked out: eyes shut, nothing worn or held.
@@ -173,6 +179,48 @@ func set_weapon(value: StringName) -> void:
 	_held.transform = Transform3D(Basis(Vector3.RIGHT, -PI / 2.0).scaled(Vector3.ONE * float(HELD[weapon][1])), Vector3(0.0, -0.09, -0.02))
 	_hand[0].add_child(_held)      # index 0 is the robot's own right hand
 	ToonKit.dress(_held, _mats)
+
+
+func set_hat(value: String) -> void:
+	hat = value
+	if _head == null:
+		return
+	if _hat_node != null:
+		_hat_node.queue_free()
+		_hat_node = null
+	_hat_node = Cosmetics.make_hat(hat)
+	if _hat_node == null:
+		return
+	# Sit it on the crown: find the top and the width of whichever head this is.
+	var top := -INF
+	var half := 0.0
+	var mid := 0.0
+	var parts: Array = _head.find_children("*", "MeshInstance3D", true, false)
+	if (_head as Node) is MeshInstance3D:
+		parts.push_front(_head)
+	for mi: MeshInstance3D in parts:
+		if _aid_rings.has(mi) or mi == _bridge or str(mi.name).begins_with("Lid") or str(mi.name).begins_with("Eye"):
+			continue
+		var to_head: Transform3D = _head.global_transform.affine_inverse() * mi.global_transform
+		var box: AABB = to_head * mi.get_aabb()
+		# The skull, not an aerial: only something broad counts as the crown.
+		if box.size.x > 0.18 and box.size.z > 0.14 and box.end.y > top:
+			top = box.end.y
+			half = box.size.x * 0.5
+			mid = box.get_center().z
+	if top == -INF:
+		top = 0.3
+		half = 0.22
+	var size := clampf(half / 0.22, 0.7, 1.35)
+	# The head with eye pods carries its aerials above the skull: come down onto the skull itself.
+	var drop := 0.17 if str(head) == "e" else 0.0
+	_hat_node.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * size), Vector3(0.0, top - 0.035 * size - drop, mid))
+	_head.add_child(_hat_node)
+	var mats := _mats.duplicate()
+	mats["hazard"] = ToonKit.make({"albedo": Color("ffc21f"), "gloss": 90.0, "glint_strength": 1.4, "rim_strength": 0.6})
+	mats["accent"] = ToonKit.make({"albedo": Color("5736d9"), "gloss": 60.0, "glint_strength": 0.3})
+	ToonKit.dress(_hat_node, mats)
+	_hat_spin = _hat_node.find_child("Hat_propeller_blade", true, false)
 
 
 func set_body_color(value: Color) -> void:
@@ -233,6 +281,8 @@ func _build_materials() -> void:
 
 
 func _process(delta: float) -> void:
+	if _hat_spin != null:
+		_hat_spin.rotation.y += delta * (4.0 + 22.0 * _gait)
 	_clock += delta
 	var k := 1.0 - exp(-10.0 * delta)
 	_gait = lerpf(_gait, clampf(move_speed / 7.5, 0.0, 1.4), k)
