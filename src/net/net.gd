@@ -22,7 +22,7 @@ const HELLO_TIMEOUT_S := 5.0
 const NAME_MAX := 16
 ## Levels a host can choose: id -> scene. "greybox" is the plain test room the
 ## automated tests are written against; it is the default so they keep working.
-const LEVELS := {"greybox": "res://levels/greybox/greybox.tscn", "warehouse": "res://levels/warehouse/warehouse.tscn"}
+const LEVELS := {"greybox": "res://levels/greybox/greybox.tscn", "warehouse": "res://levels/warehouse/warehouse.tscn", "scrapyard": "res://levels/scrapyard/scrapyard.tscn"}
 ## Two-eyed heads a player can pick: id -> name shown in the menu.
 const HEADS := {"a": "VISOR", "b": "BINOCULAR", "c": "DOME", "e": "SLAB"}
 

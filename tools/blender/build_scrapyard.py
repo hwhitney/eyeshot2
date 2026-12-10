@@ -60,32 +60,55 @@ def out(name):
 
 
 def scrap(part, rng, x0, x1, y0, y1, top, count, round_plan=False):
-    """A pile: squashed lumps heaped highest along the middle, with bars and dead kiosks sticking out."""
-    mats = ("rust", "junk_a", "junk_b", "junk_c", "steel_dark", "rust", "dirt", "tin")
+    """A pile of scrap: a mound of ash and earth, buried under bent sheet, crushed casings, bars,
+    tyres and dead kiosks, every piece lying at its own angle."""
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     hx, hy = (x1 - x0) / 2, (y1 - y0) / 2
-    for _ in range(count):
-        u, v = rng.uniform(-1, 1), rng.uniform(-1, 1)
-        if round_plan and u * u + v * v > 1.0:
-            continue
+
+    def spot(spread=0.92):
+        while True:
+            u, v = rng.uniform(-spread, spread), rng.uniform(-spread, spread)
+            if not round_plan or u * u + v * v < spread * spread:
+                break
         edge = math.hypot(u, v) if round_plan else max(abs(u), abs(v) ** 3)
-        height = top * (1.0 - min(edge, 1.0) ** 1.6) * rng.uniform(0.75, 1.0)
-        r = rng.uniform(0.55, 1.05)
-        part.sphere(r, rng.choice(mats), center=(cx + u * (hx - 0.5), cy + v * (hy - 0.5), max(0.2, height - r * 0.35)),
-                    scale=(rng.uniform(0.9, 1.4), rng.uniform(0.9, 1.4), rng.uniform(0.55, 0.9)), steps=7)
-    for _ in range(count // 5):
-        u, v = rng.uniform(-0.6, 0.6), rng.uniform(-0.7, 0.7)
-        a = (cx + u * hx, cy + v * hy, top * 0.35)
-        b = (a[0] + rng.uniform(-1.0, 1.0), a[1] + rng.uniform(-1.2, 1.2), top * rng.uniform(0.8, 1.12))
-        part.beam(a, b, rng.uniform(0.06, 0.14), rng.uniform(0.06, 0.14), rng.choice(("rust", "steel", "steel_dark")), chamfer=0.25)
-    for _ in range(count // 9):
-        u, v = rng.uniform(-0.6, 0.6), rng.uniform(-0.75, 0.75)
-        w, d, t = rng.uniform(0.5, 0.7), rng.uniform(0.35, 0.5), rng.uniform(1.2, 2.0)
-        x, y, z = cx + u * hx, cy + v * hy, top * (1.0 - max(abs(u), abs(v))) * 0.7
+        return cx + u * hx, cy + v * hy, top * max(0.0, 1.0 - min(edge, 1.0) ** 1.7)
+
+    for _ in range(max(10, count // 5)):                               # the mound under it all
+        x, y, z = spot(0.55)
+        r = rng.uniform(0.8, 1.2)
+        part.sphere(r, "dirt", center=(x, y, max(0.0, z * 0.72 - r * 0.5)), scale=(1.25, 1.25, 0.75), steps=10)
+    sheet = ("tin", "tin_b", "tin_c", "rust", "rust", "junk_a", "junk_c")
+    casing = ("junk_b", "rust", "junk_a", "steel", "junk_c", "steel_dark")
+    for _ in range(count):
+        x, y, z = spot()
+        kind = rng.random()
+        yaw = rng.uniform(0, math.tau)
+        dx, dy = math.cos(yaw), math.sin(yaw)
         mark = part.mark()
-        slab(part, (x - w / 2, y - d / 2, z), (x + w / 2, y + d / 2, z + t), "kiosk", chamfer=0.14)
-        slab(part, (x - w / 2 + 0.06, y - d / 2 - 0.02, z + t * 0.45), (x + w / 2 - 0.06, y - d / 2 + 0.02, z + t * 0.92), "face", chamfer=0.1)
-        part.tilt(mark, rng.choice(("X", "Y")), rng.uniform(-50, 50), (x, y, z))
+        if kind < 0.42:                                                 # a bent sheet or a body panel
+            half = rng.uniform(0.5, 1.2)
+            lift = rng.uniform(-0.35, 0.35) * half
+            part.beam((x - dx * half, y - dy * half, z + 0.12 - lift), (x + dx * half, y + dy * half, z + 0.12 + lift),
+                      rng.uniform(0.6, 1.3), rng.uniform(0.03, 0.06), rng.choice(sheet), chamfer=0.3, up=UP)
+            part.tilt(mark, "X" if abs(dx) > 0.7 else "Y", rng.uniform(-28, 28), (x, y, z))
+        elif kind < 0.72:                                               # a crushed casing
+            half = rng.uniform(0.3, 0.65)
+            part.beam((x - dx * half, y - dy * half, z + 0.2), (x + dx * half, y + dy * half, z + 0.2 + rng.uniform(-0.3, 0.3)),
+                      rng.uniform(0.4, 0.8), rng.uniform(0.3, 0.6), rng.choice(casing), chamfer=0.14, up=UP)
+            part.tilt(mark, "X" if abs(dx) > 0.7 else "Y", rng.uniform(-35, 35), (x, y, z))
+        elif kind < 0.86:                                               # a bar, a pipe, a length of angle
+            half = rng.uniform(0.8, 1.7)
+            w = rng.uniform(0.05, 0.12)
+            part.beam((x - dx * half, y - dy * half, z + 0.05), (x + dx * half, y + dy * half, z + rng.uniform(0.3, 1.3)), w, w,
+                      rng.choice(("rust", "steel", "steel_dark")), chamfer=0.3)
+        elif kind < 0.94:                                               # a tyre
+            part.torus(0.33, 0.14, "tyre", center=(x, y, z + 0.2), steps=9)
+            part.tilt(mark, rng.choice(("X", "Y")), rng.uniform(-70, 70), (x, y, z + 0.2))
+        else:                                                           # a kiosk that did not make the row
+            w, d, t = rng.uniform(0.5, 0.66), rng.uniform(0.35, 0.48), rng.uniform(1.3, 1.9)
+            slab(part, (x - w / 2, y - d / 2, z), (x + w / 2, y + d / 2, z + t), "kiosk", chamfer=0.14)
+            slab(part, (x - w / 2 + 0.06, y - d / 2 - 0.02, z + t * 0.45), (x + w / 2 - 0.06, y - d / 2 + 0.02, z + t * 0.92), "face", chamfer=0.1)
+            part.tilt(mark, rng.choice(("X", "Y")), rng.uniform(-65, 65), (x, y, z + 0.3))
 
 
 # ======================================================================= shell
@@ -271,20 +294,20 @@ for y in (-1.5, 1.5):
     m.beam((-HALF, y, TOP + 0.012), (HALF, y, TOP + 0.012), 0.55, 0.03, "tyre", up=UP, chamfer=0.45)
 for sy in (-1, 1):                                                  # scrap banked up against both flanks
     y0, y1 = (WID - 0.3, WID + 1.6) if sy > 0 else (-WID - 1.6, -WID + 0.3)
-    scrap(m, rng, -HALF - RRUN * 0.85, HALF + RRUN * 0.85, y0, y1, 1.9, 34)
+    scrap(m, rng, -HALF - RRUN * 0.85, HALF + RRUN * 0.85, y0, y1, 1.9, 170)
 m.build()
 out("ridge")
 
 # ============================================================== berm and heap
 kit.reset()
 b = Part("Berm", (0, 0, 0))
-scrap(b, random.Random(21), -2.3, 2.3, -4.6, 4.6, 3.3, 120)
+scrap(b, random.Random(21), -2.4, 2.4, -4.7, 4.7, 3.2, 420)
 b.build()
 out("berm")
 
 kit.reset()
 hp = Part("Heap", (0, 0, 0))
-scrap(hp, random.Random(33), -3.4, 3.4, -3.4, 3.4, 3.6, 150, round_plan=True)
+scrap(hp, random.Random(33), -3.5, 3.5, -3.5, 3.5, 3.6, 460, round_plan=True)
 hp.build()
 out("heap")
 
@@ -480,7 +503,7 @@ slab(t, (-TX, TY - WT, 0.0), (TX, TY, TH), "panel", chamfer=0.04)               
 slab(t, (TX - WT, -TY, 0.0), (TX, TY, TH), "panel", chamfer=0.04)
 slab(t, (-TX, -TY, 0.0), (-TX + WT, TY, TH), "panel", chamfer=0.04)
 # south wall: a door 1.6 wide at the middle, a window to its east
-DOOR0, DOOR1, DH = -0.8, 0.8, 2.2
+DOOR0, DOOR1, DH = -1.0, 1.0, 2.45
 WIN0, WIN1, WZ0, WZ1 = 1.6, 3.2, 1.0, 2.0
 slab(t, (-TX, -TY, 0.0), (DOOR0, -TY + WT, TH), "panel", chamfer=0.04)
 slab(t, (DOOR0, -TY, DH), (DOOR1, -TY + WT, TH), "panel", chamfer=0.04)
@@ -495,12 +518,12 @@ for a, b_, z0, z1 in ((DOOR0, DOOR1, 0.0, DH), (WIN0, WIN1, WZ0, WZ1)):         
 t.beam((WIN0, -TY - 0.02, WZ0), (WIN1, -TY - 0.02, WZ0), 0.2, 0.08, "steel_dark", up=UP, chamfer=0.2)
 t.beam(((WIN0 + WIN1) / 2, -TY + 0.03, WZ0), ((WIN0 + WIN1) / 2, -TY + 0.03, WZ1), 0.05, 0.05, "steel_dark")
 # the door itself, swung wide open against the wall
-slab(t, (DOOR0 - 1.56, -TY - 0.12, 0.05), (DOOR0 - 0.02, -TY - 0.06, DH - 0.03), "tin_b", chamfer=0.2)
-t.sphere(0.05, "chrome", center=(DOOR0 - 1.4, -TY - 0.16, 1.05), steps=8)
+slab(t, (DOOR0 - 1.96, -TY - 0.12, 0.05), (DOOR0 - 0.02, -TY - 0.06, DH - 0.03), "tin_b", chamfer=0.2)
+t.sphere(0.05, "chrome", center=(DOOR0 - 1.8, -TY - 0.16, 1.05), steps=8)
 slab(t, (-TX - 0.15, -TY - 0.15, TH), (TX + 0.15, TY + 0.15, TH + 0.14), "roof", chamfer=0.1)  # roof
-slab(t, (DOOR0 - 0.3, -TY - 0.9, DH + 0.18), (DOOR1 + 0.3, -TY, DH + 0.26), "tin", chamfer=0.2)  # awning
+slab(t, (DOOR0 - 0.3, -TY - 0.9, DH + 0.14), (DOOR1 + 0.3, -TY, DH + 0.2), "tin", chamfer=0.2)  # awning
 for x in (DOOR0 - 0.25, DOOR1 + 0.25):
-    t.beam((x, -TY - 0.85, DH + 0.18), (x, -TY, DH - 0.25), 0.04, 0.04, "steel_dark")
+    t.beam((x, -TY - 0.85, DH + 0.14), (x, -TY, DH - 0.25), 0.04, 0.04, "steel_dark")
 slab(t, (-3.4, 0.2, TH + 0.14), (-2.2, 1.1, TH + 0.62), "tin", chamfer=0.12)                   # roof unit
 t.lathe([(0, 0), (0.3, 0), (0.3, 0.05), (0, 0.05)], "steel_dark", center=(-2.8, 0.65, TH + 0.62), seg=14)
 t.lathe([(0.04, TH + 0.1), (0.04, TH + 1.5)], "chrome", center=(3.3, 0.9, 0), seg=8)           # aerial

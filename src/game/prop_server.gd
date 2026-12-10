@@ -15,7 +15,23 @@ const KINDS := {
 	&"breaker": ["THROW THE BREAKER\nlights out: pupils widen and everything blurs", 45.0],
 	&"whiteboard": ["WIPE THE BOARD\nsee what is under it", 2.0],
 	&"standby": ["WAKE THE KIOSK\nit is not on the floor plan yet", 6.0],
+	&"crane": ["DROP THE MAGNET\nit comes down wherever the crane has swung to", 9.0],
+	&"compactor": ["START THE COMPACTOR\ntwo seconds of warning, then the bay closes", 12.0],
+	&"gate": ["SLIDE THE GATE\nopens or shuts the way through the wall", 1.6],
 }
+## The yard crane turns all match long. Where its magnet hangs depends only on
+## the time left in the round, which the server and every player already agree on.
+const CRANE_TURN_S := 40.0
+const CRANE_REACH := 13.0
+const CRANE_MAST := Vector3(0, 0, -1.7)     # from the control box to the mast, in the box's own space
+const CRANE_DROP := [0.8, 2.2, 0.8]          # seconds: coming down, dragging along the ground, going back up
+const CRUSH := [2.0, 1.0, 1.6]               # seconds: warning while the wall closes, held shut, drawing back
+const CRUSH_BAY := Vector3(4.6, 0.0, 2.8)    # from a control pedestal to the middle of the bay, in the pedestal's own space
+const GATE_SLIDE := 4.25
+
+
+static func crane_offset(round_left: float) -> Vector3:
+	return Vector3(0, 0, -CRANE_REACH).rotated(Vector3.UP, TAU * fmod(maxf(round_left, 0.0), CRANE_TURN_S) / CRANE_TURN_S)
 const SMOKE_S := 9.0
 const SMOKE_RADIUS := 4.2
 const DARK_S := 10.0
@@ -100,6 +116,26 @@ func request_use(id: int, idx: int, facing: Vector3) -> void:
 			game.broadcast(&"_ev_prop", [idx, &"dark", [DARK_S, id]])
 		&"whiteboard", &"standby":
 			game.broadcast(&"_ev_prop", [idx, &"show", [randi() % 1000]])
+		&"crane":
+			p["run"] = {"crane": true, "t0": now, "hit": [], "by": id}
+			game.broadcast(&"_ev_prop", [idx, &"drop", CRANE_DROP])
+		&"compactor":
+			for j in props.size():               # both pedestals work the one press
+				if props[j]["kind"] == &"compactor" and not props[j]["run"].is_empty():
+					return
+			p["run"] = {"crush": true, "t0": now, "by": id}
+			for j in props.size():
+				if props[j]["kind"] == &"compactor":
+					props[j]["ready_at"] = p["ready_at"]
+					game.broadcast(&"_ev_prop", [j, &"crush" if j == idx else &"busy", CRUSH])
+		&"gate":
+			var open: bool = not p.get("open", false)
+			p["open"] = open
+			if not p.has("shut_at"):
+				p["shut_at"] = p["pos"]
+			var to: Vector3 = p["shut_at"] + (Vector3.RIGHT.rotated(Vector3.UP, p["yaw"]) * GATE_SLIDE if open else Vector3.ZERO)
+			game.broadcast(&"_ev_prop", [idx, &"roll", [p["pos"], to, 1.1]])
+			p["pos"] = to
 
 
 ## A shot that lands on an extinguisher bursts it.
@@ -120,6 +156,29 @@ func tick() -> void:
 		if run.is_empty():
 			continue
 		var t := (now - int(run["t0"])) / 1000.0
+		if run.has("crane"):
+			# Down on the ground and still travelling with the jib: it ploughs through whoever is there.
+			if t >= CRANE_DROP[0] and t < CRANE_DROP[0] + CRANE_DROP[1]:
+				var mast: Vector3 = p["pos"] + CRANE_MAST.rotated(Vector3.UP, p["yaw"])
+				var under: Vector3 = mast + crane_offset((server.round_ends_msec - now) / 1000.0)
+				var along := Vector3.UP.cross(under - mast).normalized()      # the way the magnet is moving
+				_hurt_near(under, 1.9, 2.6, 8, (along + Vector3.UP * 0.6).normalized() * 9.0, run, &"crane magnet")
+			elif t >= CRANE_DROP[0] + CRANE_DROP[1] + CRANE_DROP[2]:
+				p["run"] = {}
+			continue
+		if run.has("crush"):
+			if t >= CRUSH[0] and not run.has("shut"):
+				run["shut"] = true
+				var mid: Vector3 = p["pos"] + CRUSH_BAY.rotated(Vector3.UP, p["yaw"])
+				for id: int in Net.players:
+					if server.last.has(id) and server.state(id)["alive"]:
+						var gap: Vector3 = server.last[id]["pos"] - mid
+						if absf(gap.x) < 3.9 and absf(gap.z) < 2.0 and gap.y < 3.0:
+							server.state(id)["safe_until"] = 0
+							server.damage(id, 99, run["by"], &"compactor", [], &"", mid)
+			if t >= CRUSH[0] + CRUSH[1] + CRUSH[2]:
+				p["run"] = {}
+			continue
 		var out: float = run["out"]
 		var going := t < out
 		var f := 1.0
@@ -154,8 +213,25 @@ func tick() -> void:
 ## What a late joiner needs: where the things that move have ended up.
 func sync_to(id: int) -> void:
 	for i in props.size():
-		if props[i]["kind"] == &"jack":
+		if props[i]["kind"] == &"jack" or props[i]["kind"] == &"gate":
 			game.send_to(id, &"_ev_prop", [i, &"at", [props[i]["pos"]]])
+
+
+## Hurts and throws everyone standing within `radius` of a point, once each per run.
+func _hurt_near(at: Vector3, radius: float, height: float, amount: int, shove: Vector3, run: Dictionary, weapon: StringName) -> void:
+	for id: int in Net.players:
+		if run["hit"].has(id) or not server.last.has(id) or not server.state(id)["alive"]:
+			continue
+		var gap: Vector3 = server.last[id]["pos"] - at
+		if Vector2(gap.x, gap.z).length() < radius and absf(gap.y) < height:
+			run["hit"].append(id)
+			if id < 0:
+				if game.bots != null:
+					game.bots.shove(id, shove)
+			else:
+				game.send_to(id, &"_ev_knock", [shove])
+			server.state(id)["safe_until"] = 0
+			server.damage(id, amount, run["by"], weapon, [], &"", at)
 
 
 func _smoke(idx: int, at: Vector3) -> void:

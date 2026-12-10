@@ -35,7 +35,8 @@ func stations() -> Array[Dictionary]:
 ## "node": Node3D, "solid": the CollisionShape3D that moves with it, or null }].
 ## Children of "Props" are matched by the start of their name.
 const PROP_KINDS := {"Forklift": &"forklift", "PalletJack": &"jack", "Extinguisher": &"extinguisher", "Desk": &"desk",
-	"Cabinet": &"cabinet", "Opened": &"crate", "Breaker": &"breaker", "Whiteboard": &"whiteboard", "Standby": &"standby"}
+	"Cabinet": &"cabinet", "Opened": &"crate", "Breaker": &"breaker", "Whiteboard": &"whiteboard", "Standby": &"standby",
+	"Crane": &"crane", "Compactor": &"compactor", "Gate": &"gate"}
 
 func props() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
