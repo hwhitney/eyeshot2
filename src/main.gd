@@ -55,6 +55,8 @@ func _ready() -> void:
 	else:
 		_menu = MenuScene.instantiate()
 		add_child(_menu)
+		if _args.has("menu-page"):          # look-dev: open the menu on that page
+			_menu._show_page(str(_args["menu-page"]))
 		Net.joined.connect(_start_game)
 		Net.refused.connect(func(_reason: String) -> void: _end_game())
 		Net.left.connect(func(_reason: String) -> void: _end_game())
