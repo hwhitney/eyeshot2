@@ -899,6 +899,9 @@ func _ev_lens(power: float, exact: bool) -> void:
 func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
 	round_left = seconds
 	round_over = phase == 1
+	if phase == 0:
+		_streaks.clear()
+		_first_called = false
 	if phase == 1:
 		stats["rounds_ended"] += 1
 		results = data
@@ -1193,6 +1196,46 @@ func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringNam
 		hud.show_death(player_name(attacker) if attacker != 0 else "", gun.display_name if gun != null else str(weapon_id).to_upper(), tag, RESPAWN_MS / 1000.0)
 		_start_death_cam(doll, attacker)
 	hud.add_killfeed(player_name(attacker) if attacker != 0 else "", player_name(victim), weapon_id, tag)
+	_call_streak(victim, attacker)
+
+
+## Runs of knock-outs get called out: your own across the screen, other
+## people's as a notice. Everyone counts the same events, so everyone agrees.
+const STREAK_CALLS := {3: "SEEING CLEARLY", 5: "20/20", 7: "20/10", 10: "X-RAY VISION"}
+const MULTI_CALLS := {2: "DOUBLE VISION", 3: "TRIPLE FOCUS", 4: "QUAD VISION"}
+const MULTI_WINDOW_MS := 4000
+var _streaks: Dictionary = {}        # id -> [knock-outs since they last fell, quick ones in a row, msec of the last]
+var _first_called := false
+
+func _call_streak(victim: int, attacker: int) -> void:
+	var ended: Array = _streaks.get(victim, [0, 0, 0])
+	_streaks.erase(victim)
+	if attacker == 0 or attacker == victim:
+		return
+	var me := multiplayer.get_unique_id()
+	var now := Time.get_ticks_msec()
+	var run: Array = _streaks.get(attacker, [0, 0, 0])
+	run[0] += 1
+	run[1] = run[1] + 1 if now - int(run[2]) < MULTI_WINDOW_MS else 1
+	run[2] = now
+	_streaks[attacker] = run
+	var call := ""
+	if MULTI_CALLS.has(mini(run[1], 4)):
+		call = MULTI_CALLS[mini(run[1], 4)]
+	elif STREAK_CALLS.has(run[0]):
+		call = "%s  ·  %d IN A ROW" % [STREAK_CALLS[run[0]], run[0]]
+	elif int(ended[0]) >= 3:
+		call = "SECOND OPINION  ·  ENDED %s'S RUN OF %d" % [player_name(victim).to_upper(), ended[0]]
+	elif not _first_called:
+		call = "FIRST SIGHT"
+	_first_called = true
+	if call == "":
+		return
+	stats["calls"] = int(stats.get("calls", 0)) + 1
+	if attacker == me:
+		hud.show_banner(call)
+	else:
+		hud.show_notice("%s: %s" % [player_name(attacker).to_upper(), call])
 
 
 func _dev_use(kind: StringName) -> void:
