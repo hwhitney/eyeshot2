@@ -18,6 +18,7 @@ const PlayerScene := preload("res://src/player/player.tscn")
 const RemotePlayer := preload("res://src/player/remote_player.gd")
 const RocketFx := preload("res://src/fx/rocket_fx.gd")
 const BoltFx := preload("res://src/fx/bolt_fx.gd")
+const Ragdoll := preload("res://src/fx/ragdoll.gd")
 const Eyebot := preload("res://src/characters/eyebot.gd")
 const Viewmodel := preload("res://src/player/viewmodel.gd")
 const VisionRig := preload("res://src/vision/vision_rig.gd")
@@ -111,6 +112,12 @@ var bolt_spread := 0.0
 var _flex_clock := 0.0
 const FLEX_PERIOD_S := 1.3        # one full breath of the line, wide to narrow and back
 const AXIS_TURN_DEG_S := 150.0    # how fast right mouse turns it
+var _death_cam: Camera3D
+var _death_doll: Node3D
+var _death_killer := 0
+var _death_clock := 0.0
+var _death_side := 0.0
+var _was_corrected := false
 var _dev_lens := NAN
 var _dev_lens_on := false
 var _focus_held := false            # right mouse on a bolt weapon: the bolts cross farther out
@@ -445,7 +452,7 @@ func _update_scope(playing: bool, delta: float) -> void:
 	local_player.sway_on = bool(Net.settings.get("scope_sway", true))
 	if _scope > 0.5:
 		local_player.speed_scale = minf(local_player.speed_scale, 0.5)
-	viewmodel.visible = _scope < 0.6
+	viewmodel.visible = alive and _scope < 0.6
 	hud.set_scope(_scope)
 
 
@@ -722,6 +729,7 @@ func _sync_remotes() -> void:
 
 
 func _process(_delta: float) -> void:
+	_update_death_cam(_delta)
 	for r: Node3D in _remotes.values():
 		if not r.visible and r._has_state and r.alive:
 			r.visible = true
@@ -1094,6 +1102,7 @@ func _ev_hit(victim: int, attacker: int, damage: int, hp_after: int, armor_after
 @rpc("authority", "call_remote", "reliable")
 func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringName) -> void:
 	var me := multiplayer.get_unique_id()
+	var doll := _drop_body(victim, attacker, weapon_id)
 	if _remotes.has(victim):
 		_remotes[victim].alive = false
 		_remotes[victim].body.aid = &""
@@ -1112,8 +1121,133 @@ func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringNam
 		vision.clear()               # death wipes everything
 		local_player.frozen = true
 		viewmodel.visible = false
-		hud.show_death(player_name(attacker) if attacker != 0 else str(weapon_id), RESPAWN_MS / 1000.0)
+		var gun := Weapons.get_def(weapon_id)
+		hud.show_death(player_name(attacker) if attacker != 0 else "", gun.display_name if gun != null else str(weapon_id).to_upper(), tag, RESPAWN_MS / 1000.0)
+		_start_death_cam(doll, attacker)
 	hud.add_killfeed(player_name(attacker) if attacker != 0 else "", player_name(victim), weapon_id, tag)
+
+
+func _dev_knock_out(me_dies: bool, with: StringName) -> void:
+	var me := multiplayer.get_unique_id()
+	var near := 0
+	for id: int in _remotes:
+		if near == 0 or _seen_pos(id).distance_to(_seen_pos(me)) < _seen_pos(near).distance_to(_seen_pos(me)):
+			near = id
+	if near == 0:
+		return
+	var victim := me if me_dies else near
+	server.state(victim)["safe_until"] = 0
+	server.damage(victim, 99, near if me_dies else me, with, [], &"", _seen_pos(near if me_dies else me))
+
+
+## Where a player's feet are as this client sees them, or INF if it cannot tell.
+func _seen_pos(id: int) -> Vector3:
+	if id == multiplayer.get_unique_id() and local_player != null:
+		return local_player.global_position
+	if _remotes.has(id):
+		return _remotes[id].global_position
+	return Vector3.INF
+
+
+## The knocked-out robot that takes a dead player's place: thrown away from
+## whoever did it, harder by heavier weapons. Returns it (null on a server with no screen).
+func _drop_body(victim: int, attacker: int, weapon_id: StringName) -> Node3D:
+	var at := _seen_pos(victim)
+	if Net.is_dedicated or at == Vector3.INF or DisplayServer.get_name() == "headless":
+		return null
+	var doll := Ragdoll.new()
+	doll.head = Net.head_of(victim)
+	doll.body_color = BODY_COLORS[absi(victim) % BODY_COLORS.size()]
+	var from := _seen_pos(attacker) if attacker != 0 else Vector3.INF
+	var push := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+	if from != Vector3.INF and from.distance_to(at) > 0.05:
+		push = (at - from)
+		push.y = 0.0
+		push = push.normalized()
+	var def := Weapons.get_def(weapon_id)
+	var force := 3.5
+	if def != null:
+		force = 9.0 if def.fire_mode == &"rocket" else (6.0 if def.damage >= 9 else (4.5 if def.is_melee() else 3.5))
+	doll.blow = push * force + Vector3.UP * force * 0.35
+	doll.blow_at = at + Vector3(0, 1.4, 0) - push * 0.2
+	add_child(doll)
+	doll.global_position = at
+	doll.rotation.y = (_remotes[victim].rotation.y if _remotes.has(victim) else local_player.rotation.y)
+	return doll
+
+
+## Our own death, seen from outside: the camera lifts off, hangs behind our
+## fallen body and turns to whoever did it.
+func _start_death_cam(doll: Node3D, attacker: int) -> void:
+	if local_player == null or DisplayServer.get_name() == "headless":
+		return
+	if _death_cam == null:
+		_death_cam = Camera3D.new()
+		_death_cam.fov = 70.0
+		_death_cam.set_cull_mask_value(20, false)
+		add_child(_death_cam)
+	_death_doll = doll
+	_death_killer = attacker
+	_death_clock = 0.0
+	_death_side = 0.0
+	_death_cam.global_transform = local_player.camera.global_transform
+	_death_cam.make_current()
+	rig.camera = _death_cam
+	_was_corrected = vision.corrected
+	vision.corrected = true          # the view from outside our eyes is not ours to blur
+
+
+func _end_death_cam() -> void:
+	if _death_cam == null or not _death_cam.current:
+		return
+	local_player.camera.make_current()
+	rig.camera = local_player.camera
+	vision.corrected = _was_corrected
+	_death_doll = null
+
+
+func _update_death_cam(delta: float) -> void:
+	if _death_cam == null or not _death_cam.current:
+		return
+	_death_clock += delta
+	var body: Vector3 = _death_doll.centre() if is_instance_valid(_death_doll) else local_player.global_position + Vector3(0, 0.5, 0)
+	var killer := _seen_pos(_death_killer) if _death_killer != 0 else Vector3.INF
+	# Stand off on the far side of the body from the killer, so both are in the picture.
+	var away := Vector3.BACK.rotated(Vector3.UP, local_player.rotation.y)
+	var look_to := body
+	if killer != Vector3.INF and killer.distance_to(body) > 0.5:
+		away = body - killer
+		away.y = 0.0
+		away = away.normalized()
+		# Lean the look toward them, but never so far that our own body leaves the picture.
+		look_to = body + ((killer + Vector3(0, 1.4, 0) - body) * 0.28).limit_length(1.5) * smoothstep(0.3, 1.2, _death_clock)
+	var grow := smoothstep(0.0, 0.9, _death_clock)
+	var eye := body + Vector3(0, 0.5, 0)
+	# Stand where there is room: try behind the body first, then round it, and
+	# keep the side we chose unless it closes in.
+	var space := get_world_3d().direct_space_state
+	var best := Vector3.ZERO
+	var best_room := -1.0
+	for turn: float in [_death_side, 0.0, 0.9, -0.9, 1.8, -1.8, PI]:
+		var dir := (away.rotated(Vector3.UP, turn) * 4.2 + Vector3(0, 2.0, 0))
+		var q := PhysicsRayQueryParameters3D.create(eye, eye + dir)
+		q.collision_mask = 1
+		var hit := space.intersect_ray(q)
+		var room := 1.0 if hit.is_empty() else eye.distance_to(hit["position"]) / dir.length() - 0.08
+		if room > best_room + 0.001:
+			best_room = room
+			best = dir
+			if turn != _death_side or room > 0.6:
+				_death_side = turn
+		if room > 0.6:
+			break
+	var want := eye + best * maxf(best_room, 0.1) * lerpf(0.3, 1.0, grow)
+	if best_room < 0.45:
+		want.y = eye.y + 2.2 * grow      # boxed in: look down from above instead
+	var k := 1.0 - exp(-5.0 * delta)
+	_death_cam.global_position = _death_cam.global_position.lerp(want, k)
+	var aim := _death_cam.global_transform.looking_at(look_to, Vector3.UP)
+	_death_cam.global_transform.basis = _death_cam.global_transform.basis.slerp(aim.basis, k)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1129,6 +1263,7 @@ func _ev_respawn(id: int, pos: Vector3, yaw: float) -> void:
 		local_player.place(pos, yaw)
 		viewmodel.visible = true
 		hud.hide_death()
+		_end_death_cam()
 
 
 # ---- debug / test hooks -------------------------------------------------------------
@@ -1151,6 +1286,12 @@ func _apply_debug_args() -> void:
 	_auto_stab = args.has("auto-stab")
 	_auto_alt = args.has("auto-alt")
 	_auto_exam = str(args.get("auto-exam", ""))
+	# Look-dev: --die=S knocks us out after S seconds (blamed on the nearest robot);
+	# --drop=S knocks out the nearest robot instead. --with=weapon picks the weapon.
+	for hook: String in ["die", "drop"]:
+		if args.has(hook) and multiplayer.is_server():
+			var with := StringName(args.get("with", "opiagun"))
+			get_tree().create_timer(float(args[hook])).timeout.connect(_dev_knock_out.bind(hook == "die", with))
 	if args.has("floaters"):
 		rig.floater_count_override = int(args["floaters"])
 	if args.has("pink"):

@@ -79,6 +79,8 @@ var _prompt: Label
 var _death_box: PanelContainer
 var _death: Label
 var _death_by := ""
+var _death_with := ""
+var _death_tag := ""
 var _death_left := 0.0
 var _pause: Control
 
@@ -468,8 +470,10 @@ func add_chat(speaker: String, text: String) -> void:
 		_feed_lines.pop_front()
 
 
-func show_death(killer: String, seconds: float) -> void:
+func show_death(killer: String, weapon_name: String, tag: StringName, seconds: float) -> void:
 	_death_by = killer
+	_death_with = weapon_name
+	_death_tag = {&"eyeshot": "EYE-SHOT", &"backstab": "FROM BEHIND"}.get(tag, "")
 	_death_left = seconds
 	_death_box.visible = true
 
@@ -567,7 +571,11 @@ func _process(delta: float) -> void:
 
 	if _death_box.visible:
 		_death_left = maxf(0.0, _death_left - delta)
-		_death.text = "SENT TO THE WAITING ROOM BY %s\nnext appointment in %d" % [_death_by.to_upper(), ceili(_death_left)]
+		var how := _death_with + ("  ·  " + _death_tag if _death_tag != "" else "")
+		if _death_by != "":
+			_death.text = "KNOCKED OUT BY %s\n%s\nback in %d" % [_death_by.to_upper(), how, ceili(_death_left)]
+		else:
+			_death.text = "KNOCKED OUT\n%s\nback in %d" % [how, ceili(_death_left)]
 
 	var names := PackedStringArray()
 	var ids := Net.players.keys()

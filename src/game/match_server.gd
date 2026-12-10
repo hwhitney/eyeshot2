@@ -415,6 +415,7 @@ func _sync_new_peers() -> void:
 ## on this machine; it must not block shots, stabs or sight lines aimed at them.
 func world_ray(from: Vector3, to: Vector3) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(from, to)
+	q.collision_mask = 1          # the level only: not the fallen robots lying about (see ragdoll.gd)
 	if game.local_player != null:
 		q.exclude = [game.local_player.get_rid()]
 	return game.get_world_3d().direct_space_state.intersect_ray(q)

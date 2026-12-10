@@ -142,6 +142,19 @@ func _ready() -> void:
 	set_weapon(weapon)
 
 
+## For a robot that has been knocked out: eyes shut, nothing worn or held.
+func limp() -> void:
+	for lid: Node3D in _lids_upper:
+		if lid != null:
+			lid.rotation.x = LID_UPPER_SHUT
+	for ring: MeshInstance3D in _aid_rings:
+		ring.visible = false
+	if _bridge != null:
+		_bridge.visible = false
+	if _held != null:
+		_held.visible = false
+
+
 func set_weapon(value: StringName) -> void:
 	weapon = value
 	if _hand.is_empty():
