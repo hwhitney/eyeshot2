@@ -22,6 +22,11 @@ const TUNNEL_CLOSED := 0.25
 
 ## Which frame the glasses in use have (rolled when a pair is put on): an index into GLASSES_STYLES.
 var glasses_style := 0
+## Bifocals: the lower part of each lens is a reading segment with this much extra
+## plus. It is what someone who can no longer focus up close is given; through it
+## the hands and the gun are sharp and anything far is not.
+const BIFOCAL_ADD_D := 2.0
+var bifocal := false
 const GLASSES_STYLES: Array[String] = ["ROUND", "AVIATOR"]
 ## The shader frame each style draws (see frame_sd in retina.gdshader). Frames 1
 ## (browline) and 3 (pince-nez) exist in the shader but were rejected in playtest.
@@ -339,7 +344,8 @@ func readout() -> PackedStringArray:
 	if corrected:
 		out.append("CORRECTED   PLANO")
 	elif aid == &"glasses":
-		out.append("%s GLASSES %s D   lens %d/%d" % [GLASSES_STYLES[glasses_style], signed(lens_power), lens_hp, GLASSES_LENS_HP])
+		out.append("%s %s %s D%s   lens %d/%d" % [GLASSES_STYLES[glasses_style], "BIFOCALS" if bifocal else "GLASSES", signed(lens_power),
+			"  ADD +%.2f" % BIFOCAL_ADD_D if bifocal else "", lens_hp, GLASSES_LENS_HP])
 	elif aid == &"prk":
 		out.append("PRK   permanent   starbursts round lights")
 	elif aid == &"lasik":

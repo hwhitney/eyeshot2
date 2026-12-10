@@ -231,6 +231,9 @@ func _process(delta: float) -> void:
 	_retina.set_shader_parameter("desaturate", BARE_DESATURATION if state.bare_diopters() > 0.0 else 0.0)
 	_retina.set_shader_parameter("window_radius", state.window_radius())
 	_retina.set_shader_parameter("cracks", state.cracks())
+	var bifocal: bool = state.bifocal and state.aid == &"glasses"
+	_optics.set_shader_parameter("seg_add", VisionState.BIFOCAL_ADD_D if bifocal else 0.0)
+	_retina.set_shader_parameter("seg_line", 1.0 if bifocal else 0.0)
 	_retina.set_shader_parameter("macula", state.macula_amount())
 	_optics.set_shader_parameter("kerato", state.kerato_amount())
 	_optics.set_shader_parameter("kerato_px", get_viewport().get_visible_rect().size.y / 720.0)

@@ -809,7 +809,13 @@ func _ev_aid(id: int, kind: StringName, lens_hp: int, wear_left: float, reason: 
 			if kind == &"glasses":
 				# Every pair found is a different frame.
 				vision.glasses_style = randi() % VisionState.GLASSES_STYLES.size()
-				hud.show_notice("%s GLASSES  %s D\n%s" % [VisionState.GLASSES_STYLES[vision.glasses_style], VisionState.signed(vision.lens_power), vision.fit_text()])
+				# Eyes that can no longer focus up close are given bifocals; now and then so is anyone.
+				vision.bifocal = vision.accommodation < 2.5 or randf() < 0.25
+				if vision.bifocal:
+					hud.show_notice("%s BIFOCALS  %s D  ADD +%.2f\n%s · look down through the segment for close work" % [VisionState.GLASSES_STYLES[vision.glasses_style],
+						VisionState.signed(vision.lens_power), VisionState.BIFOCAL_ADD_D, vision.fit_text()])
+				else:
+					hud.show_notice("%s GLASSES  %s D\n%s" % [VisionState.GLASSES_STYLES[vision.glasses_style], VisionState.signed(vision.lens_power), vision.fit_text()])
 			else:
 				hud.show_notice("CONTACTS  %s D  ·  %d s safe wear, then G to remove\n%s" % [VisionState.signed(vision.lens_power), roundi(wear_left), vision.fit_text()])
 		&"shattered":
@@ -1425,6 +1431,7 @@ func _apply_debug_args() -> void:
 		_dev_lens_on = true
 		vision.lens_hp = int(args.get("lens", VisionState.GLASSES_LENS_HP))
 		vision.glasses_style = int(args.get("glasses-style", 0)) % VisionState.GLASSES_STYLES.size()
+		vision.bifocal = args.has("bifocal")
 		vision.wear_left = VisionState.CONTACTS_SAFE_S
 		vision.lasik_clock = float(args.get("lasik-clock", 0.0))
 	if args.has("hold"):

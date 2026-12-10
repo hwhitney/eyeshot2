@@ -26,6 +26,7 @@ uniform float sigma_cyl = 0.0;
 uniform float cyl_axis = 0.0;
 uniform vec2 diplopia_px = vec2(0.0);
 uniform float diplopia_mix = 0.0;
+uniform float seg_add = 0.0;       // bifocals: dioptres of extra plus in the reading segment (0 = single vision)
 uniform float kerato = 0.0;        // keratoconus: several faint offset copies of everything, lights drawn into tails
 uniform float kerato_px = 1.0;     // screen pixels per 720p pixel
 
@@ -108,6 +109,7 @@ void fragment() {
 	vec2 px = SCREEN_PIXEL_SIZE;
 	vec2 axis = vec2(cos(cyl_axis), sin(cyl_axis));
 	float outside = 1.0;
+	float in_seg = 0.0;
 	vec2 uv = SCREEN_UV;
 	if (window_radius > 0.0) {
 		// The same outline the next pass draws the rim on (frame_sd in retina.gdshader).
@@ -115,12 +117,14 @@ void fragment() {
 		float r = max(frame_sd(whole, window_radius) + window_radius, 0.0);
 		// The rim (drawn in the next pass) covers this seam, so it can be tight.
 		outside = smoothstep(window_radius - 0.003, window_radius + 0.012, r);
+		// Bifocals: the lower part of each lens is a reading segment.
+		in_seg = smoothstep(window_radius * 0.20, window_radius * 0.20 + 0.004, whole.y) * (1.0 - outside);
 		// A real lens: slightly magnified, more so toward the edge.
 		float k = 0.955 - 0.040 * pow(min(r / window_radius, 1.0), 4.0);
 		// Magnify about the middle of the pair, so the picture has no seam where the two lenses meet.
 		uv = mix(window_center + (uv - window_center) * k, uv, outside);
 	}
-	float err = mix(err_in, err_out, outside);
+	float err = mix(err_in - seg_add * in_seg, err_out, outside);
 	float sigma_sph = focus_sigma(uv, err) + sigma_cond;
 	float s_minor = sigma_sph;
 	float s_major = sqrt(sigma_sph * sigma_sph + sigma_cyl * sigma_cyl);

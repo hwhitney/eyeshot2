@@ -10,6 +10,7 @@ uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat
 uniform float desaturate = 0.0;
 uniform float tunnel_amount = 0.0;
 uniform float tunnel_radius = 0.52;
+uniform float seg_line = 0.0;      // bifocals: 1 draws the top edge of the reading segment
 uniform float macula = 0.0;        // macular degeneration: the centre of the field fades and warps
 uniform float squint = 0.0;
 uniform float dilation = 0.0;
@@ -159,6 +160,9 @@ void fragment() {
 		// --- the glass itself
 		float edge = smoothstep(R * 0.80, R, r) * glass;
 		c *= 1.0 - 0.30 * edge * edge;                                         // lens thickens to a dark edge
+		// Bifocals: the ledge where the reading segment begins catches the light.
+		float ledge = (1.0 - smoothstep(0.0012, 0.0032, abs(whole.y - R * 0.20))) * seg_line * glass * (1.0 - edge);
+		c = mix(c, c * 1.22 + vec3(0.05, 0.06, 0.07), ledge * 0.75);
 		float sweep = dot(whole, normalize(vec2(1.0, 1.0))) / R;   // across the whole field, so there is no seam down the middle                    // diagonal reflection bands
 		float glare = (smoothstep(-0.62, -0.50, sweep) - smoothstep(-0.46, -0.34, sweep)) * 0.060
 			+ (smoothstep(-0.26, -0.20, sweep) - smoothstep(-0.18, -0.12, sweep)) * 0.030;
