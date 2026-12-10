@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"cataract"
+display_name = "CATARACT"
+seconds_per_hit = 0.5
+cap_seconds = 7.0
+fixed = false
+magnitude = 1.3
+card_text = "CATARACT — the lens clouds: haze, glare round lights, yellowed colour"

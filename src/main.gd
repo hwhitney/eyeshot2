@@ -1,0 +1,294 @@
+extends Node
+## Entry point. Decides what this process is:
+##   --server [--port=N]            dedicated headless server
+##   (nothing)                      the menu
+## Test and debug:
+##   --solo [--port=N]              skip the menu, host a private game
+##   --join=HOST[:PORT] --expect=accept|refuse   handshake test client
+##   --discover                     wait for a LAN beacon, then exit
+##   --fake-version=X  --name=X
+##   --shot=FILE.png [--shot-delay=S]   save a screenshot, then exit
+## (game.gd documents --vision, --corrected, --squint, --at)
+
+const Args := preload("res://src/core/args.gd")
+const MenuScene := preload("res://src/ui/menu.tscn")
+const GameScene := preload("res://src/game/game.tscn")
+
+var _args: Dictionary
+var _expect := ""
+var _menu: Control
+var _game: Node
+
+
+func _ready() -> void:
+	_args = Args.parse()
+	if _args.has("fake-version"):
+		BuildInfo.version = _args["fake-version"]
+	if _args.has("head"):
+		Net.local_head = Net.clean_head(_args["head"])
+	if _args.has("name"):
+		Net.local_name = _args["name"]
+	# Host settings from the command line: --bots=N --bot-tier=easy|medium|hard --round-seconds=N
+	Net.settings["bots"] = int(_args.get("bots", Net.settings["bots"]))
+	Net.settings["bot_tier"] = str(_args.get("bot-tier", Net.settings["bot_tier"]))
+	Net.settings["round_seconds"] = float(_args.get("round-seconds", Net.settings["round_seconds"]))
+	if _args.has("playtest"):
+		# A recorded session with steered robots (see src/dev/playtest.gd). Three robots, always.
+		Net.settings["playtest_dir"] = str(_args["playtest"]).replace("\\", "/")
+	if _args.has("level"):
+		Net.settings["level"] = _args["level"]
+	if _args.has("no-sway"):
+		Net.settings["scope_sway"] = false
+	if _args.has("no-conjunctivitis"):
+		Net.settings["conjunctivitis"] = false
+
+	if _args.has("server") or OS.has_feature("dedicated_server"):
+		_run_dedicated()
+	elif _args.has("discover"):
+		_run_discover_test()
+	elif _args.has("join") and _args.has("expect"):
+		_run_join_test()
+	elif _args.has("showcase"):
+		add_child(load("res://src/dev/showcase.gd").new())
+	else:
+		_menu = MenuScene.instantiate()
+		add_child(_menu)
+		Net.joined.connect(_start_game)
+		Net.refused.connect(func(_reason: String) -> void: _end_game())
+		Net.left.connect(func(_reason: String) -> void: _end_game())
+		if _args.has("solo"):
+			var err := Net.host(int(_args.get("port", Net.DEFAULT_PORT)), false)
+			if err != OK:
+				printerr("[solo] could not host (%s)" % error_string(err))
+			elif _args.get("probe", "") == "move":
+				add_child(load("res://tests/movement_probe.gd").new())
+	if _args.has("perf"):
+		# Look-dev: uncap the frame rate so --shot can report what the scene really costs.
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	if _args.has("slow"):
+		# Look-dev: slows tweens and effects so a still can catch them mid-flight.
+		Engine.time_scale = float(_args["slow"])
+	if _args.has("shot"):
+		get_tree().create_timer(float(_args.get("shot-delay", "1.0"))).timeout.connect(_take_shot)
+
+
+func _start_game() -> void:
+	if _game != null:
+		return
+	_game = GameScene.instantiate()
+	_game.name = "Game"
+	add_child(_game)
+	if _game.has_signal("leave_requested"):
+		_game.leave_requested.connect(_on_leave_requested)
+	if _menu != null:
+		_menu.visible = false
+
+
+func _end_game() -> void:
+	if _game != null:
+		_game.queue_free()
+		_game = null
+	if _menu != null:
+		_menu.visible = true
+
+
+func _on_leave_requested() -> void:
+	Lan.stop_advertising()
+	Net.leave()
+	_end_game()
+	if _menu != null and _menu.has_method("back_to_front"):
+		_menu.back_to_front()
+
+
+func _run_dedicated() -> void:
+	var port := int(_args.get("port", Net.DEFAULT_PORT))
+	var err := Net.host(port, true)
+	if err != OK:
+		printerr("[server] could not listen on port %d (%s)" % [port, error_string(err)])
+		get_tree().quit(1)
+		return
+	Lan.start_advertising()
+	_start_game()
+	print("[server] Eye-Shot %s listening on port %d" % [BuildInfo.label(), port])
+
+
+func _run_join_test() -> void:
+	_expect = _args["expect"]
+	var target := Net.split_address(_args["join"])
+	Net.joined.connect(func() -> void:
+		print("AUTOTEST joined, roster=%d" % Net.players.size())
+		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink"]:   # "stay": just play (screenshots)
+			_start_game()   # then _process watches for the outcome
+		else:
+			_finish(_expect == "accept"))
+	Net.refused.connect(func(reason: String) -> void:
+		print("AUTOTEST refused: %s" % reason.replace("\n", " | "))
+		_finish(_expect == "refuse"))
+	Net.left.connect(func(reason: String) -> void:
+		print("AUTOTEST left: %s" % reason.replace("\n", " | "))
+		_finish(false))
+	var err := Net.join(target[0], target[1])
+	if err != OK:
+		print("AUTOTEST join error %s" % error_string(err))
+		_finish(false)
+		return
+	get_tree().create_timer(10.0).timeout.connect(func() -> void:
+		print("AUTOTEST timeout")
+		_finish(false))
+
+
+func _process(_delta: float) -> void:
+	if _args.has("perf"):
+		_perf_tick()
+	if _game != null and _args.get("probe", "") == "round" and _game.stats["rounds_started"] >= 1 and _game.stats["rounds_ended"] >= 1:
+		# A whole round of bots: they must have moved, fought and scored, and a new round must have begun.
+		print("AUTOTEST round ended with %d kills; %d bots seen moving; next round started" % [
+			_game.stats["last_round_kills"], _game.remotes_with_state()])
+		_args.erase("probe")
+		_finish(_game.stats["last_round_kills"] >= 1 and _game.remotes_with_state() >= 3)
+	if _game != null and _args.get("probe", "") == "hunted" and _game.stats["deaths"] > 0:
+		print("AUTOTEST bots found and killed the hosting player")
+		_args.erase("probe")
+		_finish(true)
+	if _game == null or _expect.is_empty():
+		return
+	if _expect == "sync" and _game.remotes_with_state() > 0:
+		print("AUTOTEST saw another player moving")
+		_expect = ""
+		# Linger so the other client gets to see us too.
+		get_tree().create_timer(1.5).timeout.connect(_finish.bind(true))
+	elif (_expect == "melee" or _expect == "backstab") and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
+		var hits: int = _game.stats["hits_dealt"]
+		print("AUTOTEST killed in %d hit(s), victim respawned" % hits)
+		var want := 4 if _expect == "melee" else 1   # 6 + 6 + 6 + 2 of 20 HP, or one backstab
+		_expect = ""
+		_finish(hits == want)
+	elif (_expect == "gun" or _expect == "eyeshot") and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
+		var shots: int = _game.stats["hits_dealt"]
+		var eyeshots: int = _game.stats["eyeshots"]
+		print("AUTOTEST gun kill in %d hits, %d eye-shots, %d reloads" % [shots, eyeshots, _game.stats["reloads"]])
+		# 20 HP: five 4-damage body hits, or fewer when 8-damage eye-shots land.
+		var ok := (shots == 5 and eyeshots == 0) if _expect == "gun" else (eyeshots >= 2 and shots <= 4)
+		_expect = ""
+		_finish(ok)
+	elif _expect == "puff" and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
+		print("AUTOTEST air-puff kill in %d hits, %d eye-shots" % [_game.stats["hits_dealt"], _game.stats["eyeshots"]])
+		_expect = ""
+		_finish(_game.stats["hits_dealt"] == 4 and _game.stats["eyeshots"] == 0)   # 4 x 5 of 20 HP
+	elif _expect == "rocket" and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
+		print("AUTOTEST rocket kill in %d hits, shooter hp %d" % [_game.stats["hits_dealt"], _game.hp])
+		_expect = ""
+		# Two direct hits kill (2 x 10). The first blast throws the target, so the second
+		# rocket sometimes only catches it with splash and a third is needed. 8 m away the shooter is clear.
+		_finish(_game.stats["hits_dealt"] >= 2 and _game.stats["hits_dealt"] <= 3 and _game.hp == 20)
+	elif _expect == "rifle" and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
+		print("AUTOTEST rifle kill in %d hits, %d eye-shots" % [_game.stats["hits_dealt"], _game.stats["eyeshots"]])
+		_expect = ""
+		_finish(_game.stats["hits_dealt"] == 2 and _game.stats["eyeshots"] == 0)   # 2 x 12 of 20 HP, body hits from behind
+	elif _expect == "overdose" and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
+		print("AUTOTEST triple-dose kill in %d hits" % _game.stats["hits_dealt"])
+		_expect = ""
+		_finish(_game.stats["hits_dealt"] == 3)      # 3 x 7 of 20 HP, three rounds each
+	elif _expect == "airblast":
+		# The blast hurts nobody; it is seen to work when the other player has been thrown.
+		for remote: Node3D in _game._remotes.values():
+			if not remote.has_meta("first_at"):
+				if remote.visible:
+					remote.set_meta("first_at", remote.global_position)
+				continue
+			var first: Vector3 = remote.get_meta("first_at")
+			var thrown := Vector2(remote.global_position.x - first.x, remote.global_position.z - first.z).length()
+			if thrown > 2.5:
+				print("AUTOTEST air blast threw the target %.1f m with %d hits dealt" % [thrown, _game.stats["hits_dealt"]])
+				_expect = ""
+				_finish(_game.stats["hits_dealt"] == 0)
+	elif _expect == "bolts" and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
+		print("AUTOTEST bolt kill in %d hits" % _game.stats["hits_dealt"])
+		_expect = ""
+		_finish(_game.stats["hits_dealt"] >= 3 and _game.stats["hits_dealt"] <= 14)      # 3 a bolt (more in an eye); how many of each line land depends on its width
+	elif _expect == "gatling" and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
+		print("AUTOTEST gatling kill in %d hits, first hit %d ms after the trigger" % [_game.stats["hits_dealt"], _game.stats["spin_to_first_hit_ms"]])
+		_expect = ""
+		_finish(_game.stats["hits_dealt"] == 7 and _game.stats["spin_to_first_hit_ms"] >= 900)   # 7 x 3 of 20 HP, after a 1 s spin-up
+	elif _expect == "pink" and _game.vision.pink:
+		print("AUTOTEST caught conjunctivitis")
+		_expect = ""
+		_finish(true)
+	elif _expect == "prk" and _game.stats["surgeries"] > 0:
+		print("AUTOTEST surgery done: aid %s hp %d" % [_game.vision.aid, _game.hp])
+		_expect = ""
+		_finish(_game.vision.aid == &"prk" and _game.hp == 10 and _game.vision.bare_diopters() == 0.0)
+	elif _expect == "exam-pass" and _game.stats["exams_passed"] > 0:
+		print("AUTOTEST exam passed: hp %d armor %d" % [_game.hp, _game.armor])
+		_expect = ""
+		_finish(_game.armor == 20 and _game.hp == 20)
+	elif _expect == "exam-fail" and _game.stats["exams_failed"] > 0:
+		print("AUTOTEST exam failed on a misread: armor %d" % _game.armor)
+		_expect = ""
+		_finish(_game.armor == 0)
+	elif _expect == "glasses" and _game.vision.aid == &"glasses":
+		print("AUTOTEST picked up glasses, lens %d" % _game.vision.lens_hp)
+		_expect = ""
+		_finish(_game.vision.lens_hp == 10 and _game.vision.window_radius() > 0.0)
+	elif _expect == "hypoxia" and _game.stats["deaths"] > 0:
+		print("AUTOTEST contacts were worn too long and killed the wearer")
+		_expect = ""
+		_finish(true)
+	elif _expect == "cheat" and _game.corrections > 0:
+		print("AUTOTEST server corrected an impossible move (%d)" % _game.corrections)
+		_expect = ""
+		_finish(true)
+
+
+func _run_discover_test() -> void:
+	if not Lan.start_listening():
+		print("AUTOTEST %s" % Lan.listen_error)
+		_finish(false)
+		return
+	Lan.servers_changed.connect(func() -> void:
+		for key: String in Lan.servers:
+			var s: Dictionary = Lan.servers[key]
+			print("AUTOTEST found %s '%s' v%s compatible=%s" % [key, s["name"], s["version"], s["compatible"]])
+			_finish(true)
+			return)
+	get_tree().create_timer(5.0).timeout.connect(func() -> void:
+		print("AUTOTEST no beacon heard")
+		_finish(false))
+
+
+var _perf_worst := 0.0
+var _perf_slow := 0
+var _perf_stall := 0
+var _perf_frames := 0
+var _perf_last_usec := 0
+
+
+## Look-dev (--perf): tracks real frame times once the first two seconds of loading are past.
+func _perf_tick() -> void:
+	var now := Time.get_ticks_usec()
+	if _perf_last_usec > 0 and Time.get_ticks_msec() > 4000:
+		var dt := (now - _perf_last_usec) / 1000000.0
+		_perf_frames += 1
+		_perf_worst = maxf(_perf_worst, dt)
+		if dt > 0.033:
+			_perf_slow += 1
+		if dt > 0.100:
+			_perf_stall += 1
+	_perf_last_usec = now
+
+
+func _take_shot() -> void:
+	await RenderingServer.frame_post_draw
+	if _args.has("perf"):
+		print("PERF worst frame %.0f ms, %d frames over 33 ms, %d over 100 ms, in %d frames" % [_perf_worst * 1000.0, _perf_slow, _perf_stall, _perf_frames])
+		print("PERF fps=%d  draw_calls=%d  primitives=%d  objects=%d" % [Engine.get_frames_per_second(),
+			Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+			Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)])
+	var err := get_viewport().get_texture().get_image().save_png(_args["shot"])
+	print("SHOT %s -> %s" % [_args["shot"], error_string(err)])
+	get_tree().quit(0 if err == OK else 1)
+
+
+func _finish(ok: bool) -> void:
+	Net.leave()
+	get_tree().quit(0 if ok else 1)

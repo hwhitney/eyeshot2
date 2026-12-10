@@ -1,0 +1,116 @@
+extends SceneTree
+## Network test. Starts a headless dedicated server, then checks:
+##   1. a client on the same version is accepted
+##   2. a client on a different version is refused with a reason
+##   3. the LAN beacon is heard
+## Run:  godot --headless --path . --script res://tests/network_test.gd
+
+const PORT := 24900
+
+
+func _init() -> void:
+	var exe := OS.get_executable_path()
+	var base := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--"]
+	var server_pid := OS.create_process(exe, base + ["--server", "--port=%d" % PORT])
+	OS.delay_msec(2000)
+
+	var addr := "--join=127.0.0.1:%d" % PORT
+	var fails := 0
+	fails += _case("same version is accepted", exe, base + [addr, "--expect=accept", "--name=Tester"])
+	fails += _case("stale version is refused", exe, base + [addr, "--expect=refuse", "--fake-version=0.0.1-stale"])
+	fails += _case("LAN beacon is heard", exe, base + ["--discover"])
+	# Two clients in the game at once: each must see the other's movement relayed.
+	var buddy := OS.create_process(exe, base + [addr, "--expect=sync", "--name=Buddy"])
+	fails += _case("players see each other move", exe, base + [addr, "--expect=sync", "--name=Tester"])
+	OS.kill(buddy)
+	fails += _case("server snaps back an impossible move", exe, base + [addr, "--expect=cheat", "--cheat-teleport"])
+
+	# Melee is resolved by the server: three frontal stabs kill (9 + 9 + 2 of 20 HP),
+	# one from behind kills outright, and the victim comes back after 3 s.
+	var dummy := OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=0.5,0.1,9,0,0"])
+	OS.delay_msec(1500)
+	fails += _case("three frontal stabs kill, victim respawns", exe, base + [addr, "--expect=melee", "--auto-fire", "--at=0.5,0.1,7.4,180,0"])
+	OS.kill(dummy)
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=0.5,0.1,9,0,0"])
+	OS.delay_msec(1500)
+	fails += _case("one backstab kills", exe, base + [addr, "--expect=backstab", "--auto-fire", "--at=0.5,0.1,10.6,0,0"])
+	OS.kill(dummy)
+
+	# Guns: walk onto the Opia-gun pickup, then shoot a target 5 m away. From behind
+	# the eye is just a body part (4 damage, five hits); from the front, aimed at
+	# the pupil, eye-shots do double.
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=4,0.1,5,0,0"])
+	OS.delay_msec(1500)
+	fails += _case("five body hits kill with the Opia-gun", exe, base + [addr, "--expect=gun", "--auto-fire", "--at=4,0.1,10,0,-1.5"])
+	OS.kill(dummy)
+	OS.delay_msec(21000)   # the gun pickup comes back after 20 s
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=4,0.1,5,180,0"])
+	OS.delay_msec(1500)
+	fails += _case("eye-shots do double damage", exe, base + [addr, "--expect=eyeshot", "--auto-fire", "--at=4,0.1,10,0.9,-0.72"])
+	OS.kill(dummy)
+	# The air-puff gun is a cone: aimed 8 degrees wide of a target 5 m away it still lands.
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=-17,0.1,0,0,0"])
+	OS.delay_msec(1500)
+	fails += _case("four off-centre air puffs kill", exe, base + [addr, "--expect=puff", "--auto-fire", "--at=-17,0.1,5,8,-1.5"])
+	OS.kill(dummy)
+	# The cannon: two rockets on a target 8 m away kill (10 each at the centre), a reload
+	# between them, and the shooter is outside the 6 m blast.
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=6,0.1,2,0,0"])
+	OS.delay_msec(1500)
+	fails += _case("two rockets kill, shooter unharmed", exe, base + [addr, "--expect=rocket", "--auto-fire", "--at=6,0.1,-6,180,-1.5"])
+	OS.kill(dummy)
+	# The rifle: scoped, two body hits from behind kill a target 6 m away on the deck.
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=16,3.1,-13,-90,0"])
+	OS.delay_msec(1500)
+	fails += _case("two scoped rifle hits kill", exe, base + [addr, "--expect=rifle", "--auto-fire", "--auto-scope", "--no-sway", "--at=10,3.1,-13,-90,-4"])
+	OS.kill(dummy)
+	# Right mouse on the Opia-gun: three triple doses (7 each) kill a target from behind.
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=17,3.1,-12,0,0"])
+	OS.delay_msec(1500)
+	fails += _case("three triple doses kill", exe, base + [addr, "--expect=overdose", "--auto-alt", "--at=17,3.1,-7,0,-1.5"])
+	OS.kill(dummy)
+	# Right mouse on the air-puff gun: nobody is hurt, the target is thrown back.
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=-5,0.1,5.5,0,0"])
+	OS.delay_msec(1500)
+	fails += _case("an air blast throws the target without hurting it", exe, base + [addr, "--expect=airblast", "--auto-alt", "--at=-5,0.1,9.5,0,-1.5"])
+	OS.kill(dummy)
+	# The Astigmatism crossbow: a line of five bolts at 3 damage each; aimed low so the recoil climbs up the body.
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=-1,0.1,13.5,-90,0"])
+	OS.delay_msec(1500)
+	fails += _case("the Astigmatism crossbow's line of bolts kills", exe, base + [addr, "--expect=bolts", "--auto-fire", "--at=-10,0.1,13.5,-90,-5"])
+	OS.kill(dummy)
+	# The gatling must spin for a second before its first round, then 7 x 3 damage kills.
+	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=-3,0.1,6,180,0"])
+	OS.delay_msec(1500)
+	fails += _case("gatling spins up, then seven hits kill", exe, base + [addr, "--expect=gatling", "--auto-fire", "--at=-3,0.1,1,180,-1.5"])
+	OS.kill(dummy)
+	OS.kill(server_pid)
+
+	# Vision aids are server-run pickups. Contacts on a short wear time must kill.
+	var aid_server := OS.create_process(exe, base + ["--server", "--port=%d" % (PORT + 2), "--contacts-wear=1.5", "--surgery-scale=0.2", "--pink-after=2", "--pink-damage=0"])
+	OS.delay_msec(2000)
+	var aid_addr := "--join=127.0.0.1:%d" % (PORT + 2)
+	fails += _case("reading all four exam lines grants armor", exe, base + [aid_addr, "--expect=exam-pass", "--auto-exam=right", "--at=-9,0.1,-12,0,0"])
+	fails += _case("one misread fails the exam", exe, base + [aid_addr, "--expect=exam-fail", "--auto-exam=wrong", "--at=-9,0.1,-12,0,0"])
+	fails += _case("standing on the PRK pad gives surgery for 10 HP", exe, base + [aid_addr, "--expect=prk", "--at=-17.2,0.1,-12.6,0,0"])
+	fails += _case("conjunctivitis sets in on a long life", exe, base + [aid_addr, "--expect=pink", "--at=0,0.1,0,0,0"])
+	fails += _case("walking onto glasses fits them", exe, base + [aid_addr, "--expect=glasses", "--at=-12,0.1,2,0,0"])
+	fails += _case("over-worn contacts cause fatal hypoxia", exe, base + [aid_addr, "--expect=hypoxia", "--at=8,0.1,10,0,0"])
+	OS.kill(aid_server)
+	fails += _case("bots play a full round and the next one starts", exe, base + ["--solo", "--port=%d" % (PORT + 3), "--bots=3", "--round-seconds=25", "--probe=round"])
+	fails += _case("bots can see and kill the hosting player", exe, base + ["--solo", "--port=%d" % (PORT + 4), "--bots=4", "--bot-tier=hard", "--probe=hunted", "--at=0,0.1,0,0,0"])
+	fails += _case("movement feel numbers", exe, base + ["--solo", "--port=%d" % (PORT + 1), "--probe=move"])
+	print("\nRESULT: %s" % ("ALL PASSED" if fails == 0 else "%d FAILED" % fails))
+	quit(fails)
+
+
+func _case(title: String, exe: String, args: Array) -> int:
+	var out: Array = []
+	var code := OS.execute(exe, args, out, true)
+	var ok := code == 0
+	print("%s  %s" % ["PASS" if ok else "FAIL", title])
+	for chunk: String in out:
+		for line in chunk.split("\n"):
+			if line.begins_with("AUTOTEST"):
+				print("      %s" % line.strip_edges())
+	return 0 if ok else 1

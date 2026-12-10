@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"astigmatism"
+display_name = "ASTIGMATISM"
+seconds_per_hit = 1.5
+cap_seconds = 6.0
+fixed = false
+magnitude = 11.0
+card_text = "≈ −11.00 D CYL, axis 180° · +1.5s per hit to 6s"

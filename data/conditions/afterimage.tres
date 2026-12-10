@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"afterimage"
+display_name = "AFTERIMAGE"
+seconds_per_hit = 4.2
+cap_seconds = 4.2
+fixed = true
+magnitude = 6.0
+card_text = "retinal AFTERIMAGE — up to 6 burns, 4.2s each"

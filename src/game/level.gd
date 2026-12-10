@@ -1,0 +1,43 @@
+extends Node3D
+## Root script every level scene carries. Exposes what the game needs to know
+## about a level without the game reaching into its node tree.
+
+## Playable volume. The server refuses reported positions outside it, and a
+## player who falls below it is put back on a spawn point.
+@export var bounds := AABB(Vector3(-50, -5, -50), Vector3(100, 30, 100))
+
+
+## Hand-placed pickups: [{ "kind": StringName, "pos": Vector3 }]. Each child of
+## "Pickups" is named "<kind>_<anything>".
+func pickup_points() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var holder := get_node_or_null("Pickups")
+	if holder != null:
+		for child in holder.get_children():
+			if child is Node3D:
+				out.append({"kind": StringName(str(child.name).get_slice("_", 0)), "pos": (child as Node3D).global_position})
+	return out
+
+
+## Fixtures: [{ "kind": StringName, "xform": Transform3D }]. Each child of
+## "Stations" is named "<kind>_<anything>" and faces along its -Z.
+func stations() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var holder := get_node_or_null("Stations")
+	if holder != null:
+		for child in holder.get_children():
+			if child is Node3D:
+				out.append({"kind": StringName(str(child.name).get_slice("_", 0)), "xform": (child as Node3D).global_transform})
+	return out
+
+
+func spawn_points() -> Array[Transform3D]:
+	var out: Array[Transform3D] = []
+	var holder := get_node_or_null("Spawns")
+	if holder != null:
+		for child in holder.get_children():
+			if child is Node3D:
+				out.append((child as Node3D).global_transform)
+	if out.is_empty():
+		out.append(Transform3D(Basis.IDENTITY, Vector3(0, 0.1, 0)))
+	return out

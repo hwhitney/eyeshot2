@@ -1,0 +1,610 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://src/game/level.gd" id="1"]
+[ext_resource type="Shader" path="res://levels/greybox/grid.gdshader" id="2"]
+
+[sub_resource type="ShaderMaterial" id="m_floor"]
+shader = ExtResource("2")
+shader_parameter/base = Color(0.46, 0.47, 0.51, 1)
+shader_parameter/line_color = Color(0.35, 0.36, 0.40, 1)
+shader_parameter/cell = 1.0
+
+[sub_resource type="ShaderMaterial" id="m_wall"]
+shader = ExtResource("2")
+shader_parameter/base = Color(0.60, 0.58, 0.56, 1)
+shader_parameter/line_color = Color(0.50, 0.48, 0.46, 1)
+shader_parameter/cell = 1.0
+
+[sub_resource type="ShaderMaterial" id="m_deck"]
+shader = ExtResource("2")
+shader_parameter/base = Color(0.36, 0.42, 0.55, 1)
+shader_parameter/line_color = Color(0.27, 0.32, 0.44, 1)
+shader_parameter/cell = 1.0
+
+[sub_resource type="StandardMaterial3D" id="m_crate"]
+albedo_color = Color(0.74, 0.68, 0.55, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="m_strap"]
+albedo_color = Color(0.09, 0.094, 0.11, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="m_pillar"]
+albedo_color = Color(1, 0.604, 0.227, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="m_hazard"]
+albedo_color = Color(0.98, 0.80, 0.12, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="m_paper"]
+albedo_color = Color(0.97, 0.97, 0.95, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="m_dark"]
+albedo_color = Color(0.07, 0.012, 0.094, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="m_violet"]
+albedo_color = Color(0.34, 0.21, 0.85, 1)
+roughness = 0.8
+emission_enabled = true
+emission = Color(0.34, 0.21, 0.85, 1)
+emission_energy_multiplier = 2.5
+
+[sub_resource type="StandardMaterial3D" id="m_lamp"]
+albedo_color = Color(1, 0.93, 0.78, 1)
+roughness = 0.8
+emission_enabled = true
+emission = Color(1, 0.90, 0.70, 1)
+emission_energy_multiplier = 9.0
+
+[sub_resource type="StandardMaterial3D" id="m_dummy"]
+albedo_color = Color(0.34, 0.21, 0.85, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="m_dummy2"]
+albedo_color = Color(1, 0.37, 0.37, 1)
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="m_sclera"]
+albedo_color = Color(0.96, 0.95, 0.92, 1)
+roughness = 0.15
+
+[sub_resource type="StandardMaterial3D" id="m_pupil"]
+albedo_color = Color(0.04, 0.04, 0.06, 1)
+roughness = 0.15
+
+[sub_resource type="SphereMesh" id="mesh_lamp"]
+radius = 0.28
+height = 0.56
+
+[sub_resource type="CapsuleMesh" id="mesh_body"]
+radius = 0.32
+height = 1.25
+
+[sub_resource type="SphereMesh" id="mesh_eye"]
+radius = 0.34
+height = 0.68
+
+[sub_resource type="SphereMesh" id="mesh_pupil"]
+radius = 0.12
+height = 0.24
+
+[sub_resource type="Environment" id="env"]
+background_mode = 1
+background_color = Color(0.33, 0.42, 0.58, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.86, 0.88, 0.95, 1)
+ambient_light_energy = 0.36
+tonemap_mode = 2
+tonemap_white = 4.0
+glow_enabled = true
+glow_intensity = 0.6
+glow_bloom = 0.05
+glow_hdr_threshold = 1.3
+
+[node name="Greybox" type="Node3D"]
+script = ExtResource("1")
+bounds = AABB(-21, -3, -16, 42, 20, 32)
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.819152, -0.486420, 0.303949, 0.000000, 0.529919, 0.848048, -0.573576, -0.694680, 0.434084, 0, 12, 0)
+light_energy = 0.80
+shadow_enabled = true
+
+[node name="Geo" type="CSGCombiner3D" parent="."]
+use_collision = true
+
+[node name="Floor" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.25, 0)
+size = Vector3(40, 0.5, 30)
+material = SubResource("m_floor")
+
+[node name="WallN" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5, -15.25)
+size = Vector3(41, 7, 0.5)
+material = SubResource("m_wall")
+
+[node name="WallS" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.5, 15.25)
+size = Vector3(41, 7, 0.5)
+material = SubResource("m_wall")
+
+[node name="WallW" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -20.25, 3.5, 0)
+size = Vector3(0.5, 7, 30)
+material = SubResource("m_wall")
+
+[node name="WallE" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 20.25, 3.5, 0)
+size = Vector3(0.5, 7, 30)
+material = SubResource("m_wall")
+
+[node name="Deck" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 2.85, -10)
+size = Vector3(12, 0.3, 10)
+material = SubResource("m_deck")
+
+[node name="DeckPostA" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.3, 1.35, -5.3)
+size = Vector3(0.4, 2.7, 0.4)
+material = SubResource("m_pillar")
+
+[node name="DeckPostB" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8.3, 1.35, -14.6)
+size = Vector3(0.4, 2.7, 0.4)
+material = SubResource("m_pillar")
+
+[node name="DeckPostC" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 19.6, 1.35, -5.3)
+size = Vector3(0.4, 2.7, 0.4)
+material = SubResource("m_pillar")
+
+[node name="Ramp" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(0.919145, -0.393919, 0, 0.393919, 0.919145, 0, 0, 0, 1, 4.5, 1.35, -12.5)
+size = Vector3(7.61577, 0.3, 3)
+material = SubResource("m_deck")
+
+[node name="DeckRail" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 3.5, -5.1)
+size = Vector3(12, 1, 0.15)
+material = SubResource("m_pillar")
+
+[node name="CrateW00" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.575, -4.5)
+size = Vector3(1.1, 1.15, 3.5)
+material = SubResource("m_crate")
+
+[node name="CrateW01" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 1.725, -4.5)
+size = Vector3(1.1, 1.15, 3.5)
+material = SubResource("m_crate")
+
+[node name="StrapW0" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.44, 1.15, -4.5)
+size = Vector3(0.02, 2.3, 0.12)
+material = SubResource("m_strap")
+
+[node name="CrateW10" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.575, -0.6)
+size = Vector3(1.1, 1.15, 3.5)
+material = SubResource("m_crate")
+
+[node name="CrateW11" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 1.725, -0.6)
+size = Vector3(1.1, 1.15, 3.5)
+material = SubResource("m_crate")
+
+[node name="StrapW1" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.44, 1.15, -0.6)
+size = Vector3(0.02, 2.3, 0.12)
+material = SubResource("m_strap")
+
+[node name="CrateW20" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.575, 3.3)
+size = Vector3(1.1, 1.15, 3.5)
+material = SubResource("m_crate")
+
+[node name="CrateW21" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 1.725, 3.3)
+size = Vector3(1.1, 1.15, 3.5)
+material = SubResource("m_crate")
+
+[node name="StrapW2" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.44, 1.15, 3.3)
+size = Vector3(0.02, 2.3, 0.12)
+material = SubResource("m_strap")
+
+[node name="CrateA" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0.575, 3)
+size = Vector3(3.5, 1.15, 1.1)
+material = SubResource("m_crate")
+
+[node name="CrateB" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0.575, -4)
+size = Vector3(3.5, 1.15, 1.1)
+material = SubResource("m_crate")
+
+[node name="CrateC" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0.575, 6)
+size = Vector3(1.1, 1.15, 3.5)
+material = SubResource("m_crate")
+
+[node name="CrateD" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 1.725, 6)
+size = Vector3(1.1, 1.15, 3.5)
+material = SubResource("m_crate")
+
+[node name="Pillar0" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 3.5, -8)
+size = Vector3(0.9, 7, 0.9)
+material = SubResource("m_pillar")
+
+[node name="Pillar1" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 3.5, 6)
+size = Vector3(0.9, 7, 0.9)
+material = SubResource("m_pillar")
+
+[node name="Pillar2" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 3.5, -8)
+size = Vector3(0.9, 7, 0.9)
+material = SubResource("m_pillar")
+
+[node name="Pillar3" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15, 3.5, 9)
+size = Vector3(0.9, 7, 0.9)
+material = SubResource("m_pillar")
+
+[node name="Paint0" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="Paint1" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="Paint2" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="Paint3" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="Paint4" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="Paint5" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="Paint6" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="Paint7" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="Paint8" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0.01, 8.5)
+size = Vector3(0.5, 0.02, 0.12)
+material = SubResource("m_hazard")
+
+[node name="PaintLineL" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.5, 0.01, 0)
+size = Vector3(0.12, 0.02, 17)
+material = SubResource("m_hazard")
+
+[node name="PaintLineR" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.5, 0.01, 0)
+size = Vector3(0.12, 0.02, 17)
+material = SubResource("m_hazard")
+
+[node name="ChartPanel" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 3.2, -14.95)
+size = Vector3(4.4, 5.6, 0.1)
+material = SubResource("m_paper")
+
+[node name="SignBacking" type="CSGBox3D" parent="Geo"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 5.3, -14.95)
+size = Vector3(7.5, 1.9, 0.1)
+material = SubResource("m_dark")
+
+[node name="Signs" type="Node3D" parent="."]
+
+[node name="Snellen0" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 4.675, -14.88)
+pixel_size = 0.01302
+modulate = Color(0.05, 0.05, 0.07, 1)
+outline_size = 0
+text = "E"
+font_size = 96
+
+[node name="Snellen1" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 3.313, -14.88)
+pixel_size = 0.00885
+modulate = Color(0.05, 0.05, 0.07, 1)
+outline_size = 0
+text = "F P"
+font_size = 96
+
+[node name="Snellen2" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 2.354, -14.88)
+pixel_size = 0.00625
+modulate = Color(0.05, 0.05, 0.07, 1)
+outline_size = 0
+text = "T O Z"
+font_size = 96
+
+[node name="Snellen3" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 1.6616, -14.88)
+pixel_size = 0.00437
+modulate = Color(0.05, 0.05, 0.07, 1)
+outline_size = 0
+text = "L P E D"
+font_size = 96
+
+[node name="Snellen4" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 1.1552, -14.88)
+pixel_size = 0.00312
+modulate = Color(0.05, 0.05, 0.07, 1)
+outline_size = 0
+text = "P E C F D"
+font_size = 96
+
+[node name="Snellen5" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0.779, -14.88)
+pixel_size = 0.00219
+modulate = Color(0.05, 0.05, 0.07, 1)
+outline_size = 0
+text = "E D F C Z P"
+font_size = 96
+
+[node name="Snellen6" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0.502, -14.88)
+pixel_size = 0.00146
+modulate = Color(0.05, 0.05, 0.07, 1)
+outline_size = 0
+text = "F E L O P Z D"
+font_size = 96
+
+[node name="Wordmark" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 5.3, -14.88)
+pixel_size = 0.01562
+modulate = Color(0.62, 0.50, 1, 1)
+outline_size = 0
+text = "eyebot"
+font_size = 96
+
+[node name="Tagline" type="Label3D" parent="Signs"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 3.9, -14.72)
+pixel_size = 0.00292
+modulate = Color(0.1, 0.05, 0.25, 1)
+outline_size = 0
+text = "VISION TESTS AT THE SPEED OF SIGHT."
+font_size = 96
+
+[node name="Lamps" type="Node3D" parent="."]
+
+[node name="Lamp0" type="MeshInstance3D" parent="Lamps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 5.2, -6)
+mesh = SubResource("mesh_lamp")
+surface_material_override/0 = SubResource("m_lamp")
+
+[node name="Light" type="OmniLight3D" parent="Lamps/Lamp0"]
+light_color = Color(1, 0.93, 0.8, 1)
+light_energy = 1.25
+omni_range = 13.0
+
+[node name="Lamp1" type="MeshInstance3D" parent="Lamps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.2, -6)
+mesh = SubResource("mesh_lamp")
+surface_material_override/0 = SubResource("m_lamp")
+
+[node name="Light" type="OmniLight3D" parent="Lamps/Lamp1"]
+light_color = Color(1, 0.93, 0.8, 1)
+light_energy = 1.25
+omni_range = 13.0
+
+[node name="Lamp2" type="MeshInstance3D" parent="Lamps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 5.2, 6)
+mesh = SubResource("mesh_lamp")
+surface_material_override/0 = SubResource("m_lamp")
+
+[node name="Light" type="OmniLight3D" parent="Lamps/Lamp2"]
+light_color = Color(1, 0.93, 0.8, 1)
+light_energy = 1.25
+omni_range = 13.0
+
+[node name="Lamp3" type="MeshInstance3D" parent="Lamps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5.2, 6)
+mesh = SubResource("mesh_lamp")
+surface_material_override/0 = SubResource("m_lamp")
+
+[node name="Light" type="OmniLight3D" parent="Lamps/Lamp3"]
+light_color = Color(1, 0.93, 0.8, 1)
+light_energy = 1.25
+omni_range = 13.0
+
+[node name="Lamp4" type="MeshInstance3D" parent="Lamps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12, 5.2, 4)
+mesh = SubResource("mesh_lamp")
+surface_material_override/0 = SubResource("m_lamp")
+
+[node name="Light" type="OmniLight3D" parent="Lamps/Lamp4"]
+light_color = Color(1, 0.93, 0.8, 1)
+light_energy = 1.25
+omni_range = 13.0
+
+[node name="Lamp5" type="MeshInstance3D" parent="Lamps"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 6.3, -10)
+mesh = SubResource("mesh_lamp")
+surface_material_override/0 = SubResource("m_lamp")
+
+[node name="Light" type="OmniLight3D" parent="Lamps/Lamp5"]
+light_color = Color(1, 0.93, 0.8, 1)
+light_energy = 1.25
+omni_range = 13.0
+
+[node name="Dummies" type="Node3D" parent="."]
+
+[node name="Dummy0" type="MeshInstance3D" parent="Dummies"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.625, 4)
+mesh = SubResource("mesh_body")
+surface_material_override/0 = SubResource("m_dummy")
+
+[node name="Eye" type="MeshInstance3D" parent="Dummies/Dummy0"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.925, 0)
+mesh = SubResource("mesh_eye")
+surface_material_override/0 = SubResource("m_sclera")
+
+[node name="Pupil" type="MeshInstance3D" parent="Dummies/Dummy0/Eye"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.26)
+mesh = SubResource("mesh_pupil")
+surface_material_override/0 = SubResource("m_pupil")
+
+[node name="Dummy1" type="MeshInstance3D" parent="Dummies"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5, 0.625, -3)
+mesh = SubResource("mesh_body")
+surface_material_override/0 = SubResource("m_dummy2")
+
+[node name="Eye" type="MeshInstance3D" parent="Dummies/Dummy1"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.925, 0)
+mesh = SubResource("mesh_eye")
+surface_material_override/0 = SubResource("m_sclera")
+
+[node name="Pupil" type="MeshInstance3D" parent="Dummies/Dummy1/Eye"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.26)
+mesh = SubResource("mesh_pupil")
+surface_material_override/0 = SubResource("m_pupil")
+
+[node name="Dummy2" type="MeshInstance3D" parent="Dummies"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.5, 0.625, -12)
+mesh = SubResource("mesh_body")
+surface_material_override/0 = SubResource("m_dummy")
+
+[node name="Eye" type="MeshInstance3D" parent="Dummies/Dummy2"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.925, 0)
+mesh = SubResource("mesh_eye")
+surface_material_override/0 = SubResource("m_sclera")
+
+[node name="Pupil" type="MeshInstance3D" parent="Dummies/Dummy2/Eye"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.26)
+mesh = SubResource("mesh_pupil")
+surface_material_override/0 = SubResource("m_pupil")
+
+[node name="Dummy3" type="MeshInstance3D" parent="Dummies"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 13, 3.625, -9)
+mesh = SubResource("mesh_body")
+surface_material_override/0 = SubResource("m_dummy2")
+
+[node name="Eye" type="MeshInstance3D" parent="Dummies/Dummy3"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.925, 0)
+mesh = SubResource("mesh_eye")
+surface_material_override/0 = SubResource("m_sclera")
+
+[node name="Pupil" type="MeshInstance3D" parent="Dummies/Dummy3/Eye"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.26)
+mesh = SubResource("mesh_pupil")
+surface_material_override/0 = SubResource("m_pupil")
+
+[node name="Spawns" type="Node3D" parent="."]
+
+[node name="Spawn0" type="Marker3D" parent="Spawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, 12)
+
+[node name="Spawn1" type="Marker3D" parent="Spawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 0.1, 12)
+
+[node name="Spawn2" type="Marker3D" parent="Spawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0.1, 12)
+
+[node name="Spawn3" type="Marker3D" parent="Spawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15, 0.1, 11)
+
+[node name="Spawn4" type="Marker3D" parent="Spawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 16, 0.1, 12)
+
+[node name="Spawn5" type="Marker3D" parent="Spawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15, 0.1, -2)
+
+[node name="Spawn6" type="Marker3D" parent="Spawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 17, 0.1, 1)
+
+[node name="Spawn7" type="Marker3D" parent="Spawns"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, 0)
+
+[node name="Pickups" type="Node3D" parent="."]
+
+[node name="glasses_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 0, 2)
+
+[node name="glasses_B" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 3, -11)
+
+[node name="contacts_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 8, 0, 10)
+
+[node name="contacts_B" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -16, 0, -10)
+
+[node name="opiagun_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 10)
+
+[node name="tonometer_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -17, 0, 5)
+
+[node name="tonometer_B" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0, 9.5)
+
+[node name="opiagun_C" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 17, 3, -7)
+
+[node name="gatling_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0, 1)
+
+[node name="cannon_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6, 0, -6)
+
+[node name="astigmatism_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 0, 13.5)
+
+[node name="compliance_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10, 3, -13)
+
+[node name="health_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -2)
+
+[node name="health_B" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15, 0, -3)
+
+[node name="eyedrops_A" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 11, 0, -3)
+
+[node name="eyedrops_B" type="Marker3D" parent="Pickups"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 6)
+
+[node name="Stations" type="Node3D" parent="."]
+
+[node name="kiosk_A" type="Marker3D" parent="Stations"]
+transform = Transform3D(-1.000000, 0.000000, 0.000000, 0.000000, 1.000000, -0.000000, -0.000000, -0.000000, -1.000000, -9, 0, -14.3)
+
+[node name="prk_A" type="Marker3D" parent="Stations"]
+transform = Transform3D(-1.000000, 0.000000, 0.000000, 0.000000, 1.000000, -0.000000, -0.000000, -0.000000, -1.000000, -17.2, 0, -12.6)
+
+[node name="lasik_A" type="Marker3D" parent="Stations"]
+transform = Transform3D(0.000000, 0.000000, 1.000000, 0.000000, 1.000000, -0.000000, -1.000000, 0.000000, 0.000000, 8.5, 0, 0.5)

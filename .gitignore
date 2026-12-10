@@ -1,0 +1,9 @@
+.godot/
+.tools/
+build/
+*.tmp
+playtest/current/
+playtest/match1/
+playtest/dryrun/
+docs/progress/
+override.cfg

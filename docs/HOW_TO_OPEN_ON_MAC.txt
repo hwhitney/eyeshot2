@@ -1,0 +1,30 @@
+HOW TO OPEN EYE-SHOT ON A MAC
+=============================
+
+Eye-Shot is an internal office game and is not signed with an Apple Developer
+certificate, so macOS will refuse to open it the first time. This is expected.
+
+1. Unzip EyeShot-mac.zip (double-click it).
+2. Drag "Eye-Shot" into your Applications folder (optional, but tidier).
+3. Double-click Eye-Shot. macOS says it "cannot be opened" or "could not verify".
+   Click Done (do NOT click Move to Trash).
+4. Open System Settings > Privacy & Security and scroll to the Security section.
+   You will see: "Eye-Shot" was blocked to protect your Mac.
+   Click "Open Anyway", then confirm with your password or Touch ID.
+5. From now on it opens normally.
+
+If macOS says the app "is damaged and can't be opened", the download was
+quarantined. Open Terminal and run this one line, then try again:
+
+    xattr -dr com.apple.quarantine /Applications/Eye-Shot.app
+
+(Change the path if you did not move it to Applications.)
+
+The first time you host or join a game, macOS asks whether Eye-Shot may find
+devices on your local network. Click Allow, or you will not see office games.
+
+If there is no "Open Anyway" button, your Mac is managed by IT and blocks
+unsigned apps. Tell Henry; do not try to work around it.
+
+Everyone must run the same build. If the game says VERSION MISMATCH, get the
+current build from whoever is hosting.

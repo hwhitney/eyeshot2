@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"dilation"
+display_name = "DILATION"
+seconds_per_hit = 1.0
+cap_seconds = 6.0
+fixed = false
+magnitude = 2.4
+card_text = "MYDRIASIS — pupil 2.4× · lights bloom and halo · +1s per hit to 6s"

@@ -1,0 +1,25 @@
+extends RefCounted
+## The weapon registry: every WeaponDef in the game, looked up by id.
+
+const ALL: Array[WeaponDef] = [
+	preload("res://data/weapons/penlight.tres"),
+	preload("res://data/weapons/opiagun.tres"),
+	preload("res://data/weapons/tonometer.tres"),
+	preload("res://data/weapons/gatling.tres"),
+	preload("res://data/weapons/cannon.tres"),
+	preload("res://data/weapons/compliance.tres"),
+	preload("res://data/weapons/astigmatism.tres"),
+]
+## Everyone spawns holding only this.
+const SPAWN_WEAPON := &"penlight"
+
+
+static func get_def(id: StringName) -> WeaponDef:
+	for w in ALL:
+		if w.id == id:
+			return w
+	return null
+
+
+static func is_weapon(id: StringName) -> bool:
+	return get_def(id) != null

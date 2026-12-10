@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"astigmatism"
+display_name = "ASTIGMATISM"
+slot = 1
+damage = 3
+interval_ms = 420
+magazine = 10
+reserve = 0
+gun_range = 45.0
+fire_mode = &"bolts"
+cross_m = 9.0
+cross_far_m = 20.0
+bolt_speed = 44.0
+bolt_count = 5
+cone_deg = 28.0
+cone_min_deg = 4.0
+alt = &"axis"
+recharge_ms = 1200
+recoil_deg = 1.4
+conditions = Array[StringName]([&"astigmatism"])
+card_lines = PackedStringArray("fires a line of 5 bolts · 3 dmg each · they stick", "the line breathes wide and tight: fire when it suits", "hold right mouse: turn the line · inflicts ASTIGMATISM on that axis")

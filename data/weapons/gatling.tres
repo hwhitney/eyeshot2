@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"gatling"
+display_name = "CATER-RAT-TAT-TAT"
+slot = 2
+damage = 3
+interval_ms = 70
+magazine = 80
+reserve = 80
+reload_ms = 2600
+gun_range = 150.0
+spinup_ms = 1000
+move_scale = 0.6
+spread_deg = 1.6
+recoil_deg = 0.3
+conditions = Array[StringName]([&"cataract"])
+alt = &"spin"
+alt_cost = 0
+alt_interval_ms = 0
+card_lines = PackedStringArray("3 dmg · inflicts CATARACT (the lens clouds over)", "1 s spin-up (right mouse spins without firing) · 60% speed", "80-round drum · reload: swap the drum")

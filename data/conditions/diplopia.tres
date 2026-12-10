@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"diplopia"
+display_name = "DIPLOPIA"
+seconds_per_hit = 5.0
+cap_seconds = 5.0
+fixed = true
+magnitude = 1.0
+card_text = "splash inflicts DIPLOPIA — two of everything"

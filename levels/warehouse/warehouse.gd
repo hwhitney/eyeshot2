@@ -1,0 +1,336 @@
+extends "res://src/game/level.gd"
+## THE WAREHOUSE: the distribution centre S1+ kiosks ship from.
+##
+## The scene file (written by tools/gen_warehouse.py) holds the modelled parts,
+## their collision and the gameplay markers. This script gives the parts their
+## lit materials and adds what is easier to make here than to model: the floor
+## slab, the daylight, the high-bay lamps, the signs and the crate stencils.
+
+const Surface := preload("res://levels/warehouse/surface.gdshader")
+const FloorShader := preload("res://levels/warehouse/floor.gdshader")
+
+const HX := 36.0
+const HY := 30.0
+const VIOLET := Color("5736d9")
+const STENCIL := Color("2a2622")
+
+
+func _ready() -> void:
+	if DisplayServer.get_name() == "headless":
+		return                       # a dedicated server or a test: collision and markers are all it needs
+	var mats := _materials()
+	_dress(self, mats)
+	_build_floor()
+	_build_light()
+	_build_lamps()
+	_build_under_deck()
+	_build_signs()
+	_build_stencils()
+
+
+# ------------------------------------------------------------------ materials
+
+func _surface(albedo: Color, roughness: float, metallic := 0.0, pattern := 0, second := Color.BLACK, grime := 0.25) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = Surface
+	m.set_shader_parameter("albedo", albedo)
+	m.set_shader_parameter("second", second)
+	m.set_shader_parameter("pattern", pattern)
+	m.set_shader_parameter("roughness", roughness)
+	m.set_shader_parameter("metallic", metallic)
+	m.set_shader_parameter("grime", grime)
+	return m
+
+
+func _glow(color: Color, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.emission_enabled = true
+	m.emission = color
+	m.emission_energy_multiplier = energy
+	return m
+
+
+func _materials() -> Dictionary:
+	return {
+		"concrete": _surface(Color("8f8f8a"), 0.85, 0.0, 0, Color.BLACK, 0.35),
+		"panel": _surface(Color("cfd2cf"), 0.55, 0.1, 0, Color.BLACK, 0.30),
+		"panel_rib": _surface(Color("bfc3c2"), 0.50, 0.15, 0, Color.BLACK, 0.30),
+		"steel": _surface(Color("5d6878"), 0.50, 0.35, 0, Color.BLACK, 0.15),
+		"steel_dark": _surface(Color("2c313a"), 0.55, 0.35, 0, Color.BLACK, 0.10),
+		"roof": _surface(Color("a9adb0"), 0.60, 0.25, 0, Color.BLACK, 0.20),
+		"skyglass": _glow(Color("dcebff"), 2.4),
+		"hazard": _surface(Color("f2b61c"), 0.55, 0.0, 0, Color.BLACK, 0.35),
+		"rail": _surface(Color("f2b61c"), 0.45, 0.2, 0, Color.BLACK, 0.20),
+		"shutter": _surface(Color("75808e"), 0.45, 0.45, 0, Color.BLACK, 0.30),
+		"rubber": _surface(Color("17181c"), 0.90, 0.0, 0, Color.BLACK, 0.10),
+		"brick": _surface(Color("9a4b36"), 0.88, 0.0, 1, Color("b9b2a6"), 0.30),
+		"plywood": _surface(Color("e8dcbb"), 0.75, 0.0, 2, Color("d6c8a0"), 0.18),
+		"timber": _surface(Color("d8c398"), 0.80, 0.0, 2, Color("bfa574"), 0.20),
+		"strap": _surface(Color("17181c"), 0.55, 0.1, 0, Color.BLACK, 0.0),
+		"strap_green": _surface(Color("3f6b4c"), 0.55, 0.1, 0, Color.BLACK, 0.0),
+		"chrome": _surface(Color("c9ced9"), 0.25, 0.9, 0, Color.BLACK, 0.0),
+		"deckplate": _surface(Color("7a8490"), 0.55, 0.30, 0, Color.BLACK, 0.20),
+		"rack_blue": _surface(Color("284f9f"), 0.50, 0.3, 0, Color.BLACK, 0.20),
+		"rack_orange": _surface(Color("f07f28"), 0.50, 0.3, 0, Color.BLACK, 0.20),
+		"glow": _glow(Color("5eecff"), 2.2),
+		# props
+		"warn": _surface(Color("c8291f"), 0.45, 0.1, 0, Color.BLACK, 0.15),
+		"accent": _surface(Color("5736d9"), 0.50, 0.1, 0, Color.BLACK, 0.10),
+		# kiosks standing by or lying in their crates: powered down, screens dark
+		"kiosk": _surface(Color("c4c8d0"), 0.45, 0.15, 0, Color.BLACK, 0.20),
+		"face": _surface(Color("191b22"), 0.35, 0.2, 0, Color.BLACK, 0.05),
+		"screen": _surface(Color("0d0e12"), 0.15, 0.3, 0, Color.BLACK, 0.0),
+		"dark": _surface(Color("17181c"), 0.50, 0.2, 0, Color.BLACK, 0.05),
+	}
+
+
+## Swaps each imported material for the world material of the same name. Glass
+## objects (named Sky*) let the sun through.
+func _dress(node: Node, mats: Dictionary) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var src := mi.mesh.surface_get_material(i)
+			if src != null and mats.has(src.resource_name):
+				mi.set_surface_override_material(i, mats[src.resource_name])
+		if str(mi.name).begins_with("Sky"):
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for child in node.get_children():
+		_dress(child, mats)
+
+
+# ----------------------------------------------------------------- the slab
+
+func _build_floor() -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(2.0 * HX + 1.0, 2.0 * HY + 1.0)
+	var mat := ShaderMaterial.new()
+	mat.shader = FloorShader
+	mat.set_shader_parameter("lines_x", PackedFloat32Array([-16.25, -13.75, -6.25, -3.75, 3.75, 6.25, 13.75, 16.25]))
+	var floor_mesh := MeshInstance3D.new()
+	floor_mesh.name = "Floor"
+	floor_mesh.mesh = plane
+	floor_mesh.material_override = mat
+	add_child(floor_mesh)
+
+
+# -------------------------------------------------------------------- light
+
+func _build_light() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("0c0e12")          # nothing of the sky is ever in view: the hall is sealed
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("c3cad8")
+	env.ambient_light_energy = 0.95
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 5.0
+	env.tonemap_exposure = 1.12
+	env.ssao_enabled = true
+	env.ssao_radius = 1.6
+	env.ssao_intensity = 1.5
+	env.ssil_enabled = true
+	env.glow_enabled = true
+	env.glow_intensity = 0.5
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.2
+	env.fog_enabled = true                          # a little air in a big room, so far walls sit back
+	env.fog_light_color = Color("9aa6ba")
+	env.fog_density = 0.0018
+	env.fog_sun_scatter = 0.15
+	var world := WorldEnvironment.new()
+	world.name = "WorldEnvironment"
+	world.environment = env
+	add_child(world)
+
+	# The sun, high in the south-west, reaches the floor only through the two
+	# skylight strips, laying long bright bands across the aisles.
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	sun.rotation = Vector3(deg_to_rad(-58.0), deg_to_rad(-152.0), 0.0)
+	sun.light_color = Color("fff1d6")
+	sun.light_energy = 2.6
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 110.0
+	sun.directional_shadow_blend_splits = true
+	sun.shadow_bias = 0.06
+	add_child(sun)
+
+	# Daylight spilling in from the clerestory windows, as soft fill along each wall.
+	for z: float in [-HY + 1.5, HY - 1.5]:
+		for x: float in [-24.0, 0.0, 24.0]:
+			var fill := OmniLight3D.new()
+			fill.position = Vector3(x, 6.4, z)
+			fill.light_color = Color("d9e6ff")
+			fill.light_energy = 2.6
+			fill.omni_range = 26.0
+			fill.omni_attenuation = 1.4
+			add_child(fill)
+
+
+## High-bay lamps hung from the trusses on a regular grid: a real fitting with
+## a lit lens, and a pool of light on the floor under each.
+func _build_lamps() -> void:
+	var body := CylinderMesh.new()
+	body.top_radius = 0.16
+	body.bottom_radius = 0.34
+	body.height = 0.30
+	body.radial_segments = 16
+	var lens := CylinderMesh.new()
+	lens.top_radius = 0.30
+	lens.bottom_radius = 0.30
+	lens.height = 0.03
+	lens.radial_segments = 16
+	var rod := CylinderMesh.new()
+	rod.top_radius = 0.02
+	rod.bottom_radius = 0.02
+	rod.height = 0.9
+	var housing := _surface(Color("1d2026"), 0.45, 0.5, 0, Color.BLACK, 0.0)
+	var lit := _glow(Color("fff2d8"), 6.0)
+	for x: float in [-30.0, -18.0, -6.0, 6.0, 18.0, 30.0]:
+		for z: float in [-22.5, -7.5, 7.5, 22.5]:
+			var lamp := Node3D.new()
+			lamp.position = Vector3(x, 6.3, z)
+			add_child(lamp)
+			for part: Array in [[rod, housing, 0.6], [body, housing, 0.0], [lens, lit, -0.165]]:
+				var mi := MeshInstance3D.new()
+				mi.mesh = part[0]
+				mi.material_override = part[1]
+				mi.position.y = part[2]
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				lamp.add_child(mi)
+			var light := SpotLight3D.new()
+			light.rotation.x = -PI / 2.0
+			light.position.y = -0.2
+			light.light_color = Color("ffe9c4")
+			light.light_energy = 7.5
+			light.spot_range = 13.0
+			light.spot_angle = 64.0
+			light.spot_attenuation = 1.1
+			lamp.add_child(light)
+
+
+## Strip lights under the mezzanine, so the dock apron and the clinics are
+## worked in, not a black cave: a lit batten on each beam with its own glow.
+func _build_under_deck() -> void:
+	var batten := BoxMesh.new()
+	batten.size = Vector3(1.6, 0.06, 0.14)
+	var lit := _glow(Color("eef4ff"), 4.0)
+	for x: float in [-21.0, -15.0, -9.0, -3.0, 3.0, 9.0, 15.0, 21.0]:
+		for z: float in [22.5, 27.5]:
+			var mi := MeshInstance3D.new()
+			mi.mesh = batten
+			mi.material_override = lit
+			mi.position = Vector3(x, 3.50, z)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
+		var light := OmniLight3D.new()
+		light.position = Vector3(x, 3.1, 25.0)
+		light.light_color = Color("e4eeff")
+		light.light_energy = 2.2
+		light.omni_range = 8.5
+		add_child(light)
+	# and inside the office
+	for at: Vector3 in [Vector3(-33.0, 3.0, -27.0), Vector3(-27.0, 3.0, -27.0), Vector3(-30.0, 3.0, -21.0)]:
+		var light := OmniLight3D.new()
+		light.position = at
+		light.light_color = Color("fff0d8")
+		light.light_energy = 2.4
+		light.omni_range = 8.0
+		add_child(light)
+		var mi := MeshInstance3D.new()
+		mi.mesh = batten
+		mi.material_override = _glow(Color("fff3e0"), 4.0)
+		mi.position = at + Vector3(0.0, 0.34, 0.0)
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)
+
+
+# -------------------------------------------------------------------- signs
+
+func _backed_label(text: String, at: Vector3, yaw: float, height: float, color: Color, backing: Vector2, lit := true) -> void:
+	var holder := Node3D.new()
+	holder.position = at
+	holder.rotation.y = yaw
+	add_child(holder)
+	var board := BoxMesh.new()
+	board.size = Vector3(backing.x, backing.y, 0.12)
+	var plate := MeshInstance3D.new()
+	plate.mesh = board
+	plate.material_override = _surface(Color("120318"), 0.6, 0.2, 0, Color.BLACK, 0.0)
+	holder.add_child(plate)
+	var label := Label3D.new()
+	label.text = text
+	label.pixel_size = height / 96.0
+	label.font_size = 96
+	label.modulate = color
+	label.outline_size = 0
+	label.shaded = false
+	label.position.z = 0.07
+	holder.add_child(label)
+	if not lit:
+		return
+	var wash := OmniLight3D.new()
+	wash.light_color = color
+	wash.light_energy = 1.6
+	wash.omni_range = maxf(6.0, backing.x)
+	wash.position.z = 1.2
+	holder.add_child(wash)
+
+
+func _build_signs() -> void:
+	# The brand, high on the north wall, facing down the aisles.
+	_backed_label("eyebot", Vector3(0.0, 4.6, -HY + 0.18), 0.0, 2.3, Color("8f6bff"), Vector2(10.0, 3.2))
+	_backed_label("LOGISTICS  ·  S1+ KIOSK DISTRIBUTION", Vector3(0.0, 2.75, -HY + 0.18), 0.0, 0.36, Color("5eecff"), Vector2(10.0, 0.6))
+	# Aisle boards hung from the trusses at both ends of each crate corridor,
+	# readable from either side, so callouts like "aisle B" mean something.
+	var letter := 0
+	for x: float in [-10.0, 0.0, 10.0]:
+		for z: float in [-25.6, 13.6]:
+			for yaw: float in [0.0, PI]:
+				_backed_label("AISLE %s" % "ABC"[letter], Vector3(x, 5.5, z + (0.07 if yaw == 0.0 else -0.07)), yaw, 0.50, Color("ffce5e"), Vector2(2.6, 0.8), false)
+			for side: float in [-1.1, 1.1]:
+				var rod := CylinderMesh.new()
+				rod.top_radius = 0.02
+				rod.bottom_radius = 0.02
+				rod.height = 1.3
+				var hang := MeshInstance3D.new()
+				hang.mesh = rod
+				hang.material_override = _surface(Color("2c313a"), 0.5, 0.4, 0, Color.BLACK, 0.0)
+				hang.position = Vector3(x + side, 6.5, z)
+				add_child(hang)
+		letter += 1
+	# Dock bay numbers over each door on the south wall.
+	var n := 1
+	for x: float in [-27.0, -9.0, 9.0, 27.0]:
+		_backed_label("BAY %02d" % n, Vector3(x, 5.35, HY - 0.22), PI, 0.34, Color("ffce5e"), Vector2(1.5, 0.55))
+		n += 1
+	_backed_label("OFFICE", Vector3(-33.0, 2.85, -17.75), 0.0, 0.30, Color("5eecff"), Vector2(1.9, 0.5))
+
+
+## Every crate stack carries the stencils of the real crates: build phase and a
+## unit number that runs on from stack to stack ("shipments were in order").
+func _build_stencils() -> void:
+	var holder := get_node_or_null("Stencils")
+	if holder == null:
+		return
+	for mark: Node3D in holder.get_children():
+		var bits := str(mark.name).split("_")
+		var phase := bits[1]
+		var unit := int(bits[2])
+		var high := int(bits[3])
+		for level in high:
+			var serial := "%s-%04d" % [phase, 1200 + unit * 3 + level]
+			for side: float in [-1.0, 1.0]:
+				var label := Label3D.new()
+				label.text = "EYEBOT KIOSK S1+\n%s   TOP ↑↑\nHandle with car   小心轻放" % serial
+				label.font_size = 40
+				label.pixel_size = 0.0036
+				label.modulate = STENCIL
+				label.outline_size = 0
+				label.shaded = true
+				label.double_sided = false
+				label.position = mark.position + Vector3(side * 0.568, 0.66 + 1.15 * level, 0.35)
+				label.rotation.y = side * PI / 2.0
+				add_child(label)

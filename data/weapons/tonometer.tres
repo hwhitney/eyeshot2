@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"tonometer"
+display_name = "GLAUC-O-MATIC"
+slot = 1
+damage = 5
+interval_ms = 520
+magazine = 6
+reserve = 18
+reload_ms = 2000
+gun_range = 9.0
+fire_mode = &"cone"
+cone_deg = 13.0
+recoil_deg = 2.2
+conditions = Array[StringName]([&"glaucoma"])
+alt = &"airblast"
+alt_cost = 2
+alt_interval_ms = 900
+card_lines = PackedStringArray("5 dmg · inflicts GLAUCOMA (side vision lost)", "air puff: hits everyone in a 9 m cone", "right mouse: AIR BLAST, 2 puffs, throws them back", "6 puffs · reload: pump the bulb")

@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"glaucoma"
+display_name = "GLAUCOMA"
+seconds_per_hit = 1.8
+cap_seconds = 7.0
+fixed = false
+magnitude = 1.0
+card_text = "FIELD LOSS — their side vision smears away"

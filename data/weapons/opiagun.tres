@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"opiagun"
+display_name = "OPIA-GUN"
+slot = 1
+damage = 4
+interval_ms = 280
+magazine = 12
+reserve = 36
+reload_ms = 1900
+gun_range = 150.0
+spread_deg = 0.55
+recoil_deg = 1.1
+conditions = Array[StringName]([&"myopia"])
+alt = &"overdose"
+alt_cost = 3
+alt_interval_ms = 900
+card_lines = PackedStringArray("4 dmg · inflicts MYOPIA", "≈ −0.88 D SPH per hit · bottoms out at −5.00 D", "right mouse: TRIPLE DOSE, 3 rounds, exact, 7 dmg", "12 rounds · reload: feed it a fresh eye")

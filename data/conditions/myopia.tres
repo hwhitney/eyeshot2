@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"myopia"
+display_name = "MYOPIA"
+seconds_per_hit = 1.0
+cap_seconds = 6.0
+fixed = false
+magnitude = 0.88
+card_text = "≈ −0.88 D SPH per hit · bottoms out at −5.00 D"

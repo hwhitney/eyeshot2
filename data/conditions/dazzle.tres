@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"dazzle"
+display_name = "DAZZLE"
+seconds_per_hit = 0.7
+cap_seconds = 0.7
+fixed = true
+magnitude = 0.15
+card_text = "photic DAZZLE — 0.15s white-out, 0.55s recovery"

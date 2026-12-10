@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"penlight"
+display_name = "OPTOMETRIST PENLIGHT"
+slot = 0
+damage = 6
+interval_ms = 500
+magazine = 0
+melee_range = 2.2
+backstab_kills = true
+conditions = Array[StringName]([&"dazzle", &"afterimage", &"dilation"])
+alt = &"stab"
+alt_cost = 0
+alt_interval_ms = 0
+card_lines = PackedStringArray("6 dmg per stab · photic DAZZLE 0.15s", "leaves a retinal AFTERIMAGE · brief MYDRIASIS", "from behind: instant knockout")

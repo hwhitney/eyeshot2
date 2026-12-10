@@ -1,0 +1,1196 @@
+extends Node3D
+## One running match as a player sees it: the level, the local player, everyone
+## else, the vision rig and the HUD. Exists on every peer (including a
+## dedicated server) at the same node path, so its RPCs line up.
+##
+## This script is the wire and the presentation. All authority lives in
+## match_server.gd, which exists only on the hosting peer:
+##   client -> server   _client_state, _attack_request, _reload_request, ...
+##   server -> clients  _ev_* events, applied here to visuals, HUD and vision.
+## A client simulates its own movement and predicts its own shots for feel;
+## the server checks the first and decides the second.
+
+const Args := preload("res://src/core/args.gd")
+const MatchServer := preload("res://src/game/match_server.gd")
+const Bots := preload("res://src/game/bots.gd")
+const Weapons := preload("res://src/weapons/weapons.gd")
+const PlayerScene := preload("res://src/player/player.tscn")
+const RemotePlayer := preload("res://src/player/remote_player.gd")
+const RocketFx := preload("res://src/fx/rocket_fx.gd")
+const BoltFx := preload("res://src/fx/bolt_fx.gd")
+const Eyebot := preload("res://src/characters/eyebot.gd")
+const Viewmodel := preload("res://src/player/viewmodel.gd")
+const VisionRig := preload("res://src/vision/vision_rig.gd")
+const Hud := preload("res://src/ui/hud.gd")
+const Pickup := preload("res://src/game/pickup.gd")
+const ShotFx := preload("res://src/fx/shot_fx.gd")
+const Kiosk := preload("res://src/props/kiosk.gd")
+const Clinic := preload("res://src/props/clinic.gd")
+
+const SEND_INTERVAL := 1.0 / 30.0
+const MAX_HP := 20
+const RESPAWN_MS := 3000
+const FLAG_DILATED := 32
+const FLAG_SPIN := 64
+const FLAG_SCOPE := 128
+## The robots that playtest observers steer, by name.
+const PLAYTEST_ROBOTS: Array[String] = ["IRIS", "RETINA", "CORNEA"]
+const SWITCH_MS := 250
+const BODY_COLORS: Array[Color] = [Color("5736d9"), Color("ff9a3a"), Color("5eff8f"), Color("ff5e5e"), Color("ffce5e"),
+	Color("5eecff"), Color("e9e4f7"), Color("ff7ad1"), Color("3f6b4c"), Color("2f6fe0"), Color("8a5a2b"), Color("6b6f7a")]
+
+signal leave_requested
+
+var local_player: CharacterBody3D
+var viewmodel: Node3D
+var vision: VisionState
+var rig: CanvasLayer
+var hud: CanvasLayer
+var paused := false
+## Only on the hosting peer.
+var server: RefCounted
+var bots: RefCounted
+
+## Match flow as told by the server.
+var round_left := 600.0
+var round_over := false
+var scores: Dictionary = {}         # peer id -> { name, kills, deaths, eyeshots, exams, soaked }
+var results: Dictionary = {}        # { scores, awards } once a round has ended
+
+## Local player's state as last told by the server.
+var hp := MAX_HP
+var armor := 0
+var alive := true
+## Fixtures in this level: [{ kind, xform, node }]. Same order on every peer.
+var stations: Array[Dictionary] = []
+## The station the local player could use right now, or -1.
+var near_station := -1
+## The local player's surgery in progress: station index (or -1) and 0..1.
+var clinic_station := -1
+var clinic_progress := 0.0
+## The local player's kiosk exam, empty when not taking one: { station, line, idx, text }.
+var exam: Dictionary = {}
+var loadout: Dictionary = {}        # slot -> { id, mag, reserve }
+var held := 0
+var weapon: WeaponDef:
+	get:
+		return Weapons.get_def(loadout[held]["id"]) if loadout.has(held) else Weapons.get_def(Weapons.SPAWN_WEAPON)
+## Crosshair bloom, 0 = tight. Movement plus heat from recent shots.
+var bloom := 0.0
+## Counters the automated tests read.
+var corrections := 0
+var stats := {"hits_dealt": 0, "kills": 0, "deaths": 0, "respawns": 0, "eyeshots": 0, "reloads": 0, "exams_passed": 0, "exams_failed": 0, "surgeries": 0,
+	"rounds_started": 0, "rounds_ended": 0, "last_round_kills": 0, "spin_to_first_hit_ms": -1}
+
+var _remotes: Dictionary = {}       # peer id -> RemotePlayer
+var _rockets: Dictionary = {}       # rocket id -> RocketFx in flight
+var _bolts: Dictionary = {}         # bolt id -> BoltFx in flight
+## The gun at our feet that E would swap in (its slot is already full), or &"".
+var swap_offer: StringName = &""
+var _scope := 0.0                   # 0 = from the hip, 1 = eye at the scope
+var _pickup_nodes: Dictionary = {}  # pickup id -> Pickup
+var _send_accum := 0.0
+var _attack_ready_msec := 0
+var _reload_until_msec := 0
+var _reload_asked_msec := 0
+var _empty_warned_msec := 0
+var _heat := 0.0
+var _spin := 0.0                    # 0..1: barrels of a spin-up weapon up to speed
+var _spin_began_msec := 0
+var _auto_exam := ""                # test hook: "right" or "wrong"
+var _auto_exam_clock := 0.0
+var _force_squint := false
+var _auto_fire := false             # test hook
+var _auto_scope := false            # test hook: hold the scope up
+var _auto_stab := false             # look-dev: auto-fire stabs instead of slashing
+var _auto_alt := false              # test hook: keep using the right-mouse action
+var _alt_ready_msec := 0
+## The line a line weapon would fire now: which way it lies (degrees, 0 level, 90 upright) and how wide.
+var bolt_axis := 0.0
+var bolt_spread := 0.0
+var _flex_clock := 0.0
+const FLEX_PERIOD_S := 1.3        # one full breath of the line, wide to narrow and back
+const AXIS_TURN_DEG_S := 150.0    # how fast right mouse turns it
+var _dev_lens := NAN
+var _dev_lens_on := false
+var _focus_held := false            # right mouse on a bolt weapon: the bolts cross farther out
+var _cheat_teleport := false        # test hook: report impossible moves
+var _cheat_clock := 0.0
+
+## The level being played, loaded from Net.settings["level"] (the host's choice).
+var level: Node3D
+
+
+func _ready() -> void:
+	level = (load(Net.LEVELS[Net.level_id()]) as PackedScene).instantiate()
+	level.name = "Level"
+	add_child(level)
+	move_child(level, 0)
+	var spawn_weapon := Weapons.get_def(Weapons.SPAWN_WEAPON)
+	loadout = {int(spawn_weapon.slot): {"id": spawn_weapon.id, "mag": 0, "reserve": 0}}
+	stations = level.stations()
+	var dummies := level.get_node_or_null("Dummies")
+	if dummies != null and not Net.is_dedicated:
+		var n := 0
+		for old: Node3D in dummies.get_children():
+			var stand := Eyebot.new()
+			stand.head = StringName(Net.HEADS.keys()[n % Net.HEADS.size()])
+			stand.body_color = BODY_COLORS[(n * 5 + 2) % BODY_COLORS.size()]
+			dummies.add_child(stand)
+			stand.global_position = Vector3(old.global_position.x, 0.0, old.global_position.z)
+			stand.rotation.y = old.rotation.y + PI      # the old dummies faced +Z
+			old.queue_free()
+			n += 1
+	for st: Dictionary in stations:
+		if st["kind"] == &"kiosk" and not Net.is_dedicated:
+			var kiosk := Kiosk.new()
+			add_child(kiosk)
+			kiosk.global_transform = st["xform"]
+			st["node"] = kiosk
+		elif Clinic.COLORS.has(st["kind"]) and not Net.is_dedicated:
+			var clinic := Clinic.new()
+			clinic.kind = st["kind"]
+			add_child(clinic)
+			clinic.global_transform = st["xform"]
+			st["node"] = clinic
+	if not Net.is_dedicated:
+		_spawn_local()
+	Net.roster_changed.connect(_sync_remotes)
+	_sync_remotes()
+	if multiplayer.is_server():
+		server = MatchServer.new()
+		server.setup(self, Args.parse())
+		if int(Net.settings["bots"]) > 0:
+			bots = Bots.new()
+			var steered := PackedStringArray(PLAYTEST_ROBOTS) if str(Net.settings.get("playtest_dir", "")) != "" else PackedStringArray()
+			bots.setup(self, server, int(Net.settings["bots"]), str(Net.settings["bot_tier"]), steered)
+		if str(Net.settings.get("playtest_dir", "")) != "":
+			# A recorded session: observers follow it, and steer the robots, through files (see src/dev/playtest.gd).
+			var recorder: Node = load("res://src/dev/playtest.gd").new()
+			recorder.game = self
+			recorder.dir = str(Net.settings["playtest_dir"])
+			recorder.steered = PackedStringArray(PLAYTEST_ROBOTS).slice(0, int(Net.settings["bots"]))
+			add_child(recorder)
+
+
+func _exit_tree() -> void:
+	if not Net.is_dedicated:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func _spawn_local() -> void:
+	vision = VisionState.new()
+	local_player = PlayerScene.instantiate()
+	add_child(local_player)
+	var spawn := pick_spawn()
+	local_player.place(spawn.origin, spawn.basis.get_euler().y)
+
+	viewmodel = Viewmodel.new()
+	local_player.camera.add_child(viewmodel)
+
+	rig = VisionRig.new()
+	rig.state = vision
+	rig.camera = local_player.camera
+	add_child(rig)
+
+	hud = Hud.new()
+	hud.game = self
+	add_child(hud)
+	local_player.notice.connect(hud.show_notice)
+	hud.resume_pressed.connect(set_paused.bind(false))
+	hud.leave_pressed.connect(func() -> void: leave_requested.emit())
+
+	Prefs.changed.connect(_apply_prefs)
+	_apply_prefs()
+	_apply_debug_args()
+	set_paused(Args.parse().has("paused"))   # --paused: open on the pause menu (screenshots)
+
+
+## World brightness is a property of the 3D scene, so it never touches the HUD.
+func _apply_prefs() -> void:
+	var world := level.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	if world != null and world.environment != null:
+		world.environment.adjustment_enabled = true
+		world.environment.adjustment_brightness = Prefs.brightness
+
+
+func pick_spawn() -> Transform3D:
+	var spawns: Array[Transform3D] = level.spawn_points()
+	return spawns[randi() % spawns.size()]
+
+
+func set_paused(value: bool) -> void:
+	paused = value
+	if DisplayServer.get_name() != "headless":
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if paused else Input.MOUSE_MODE_CAPTURED
+	if hud != null:
+		hud.set_pause_visible(paused)
+
+
+func player_name(id: int) -> String:
+	return str(Net.players[id]["name"]) if Net.players.has(id) else "?"
+
+
+func is_reloading() -> bool:
+	return Time.get_ticks_msec() < _reload_until_msec
+
+
+## 0..1 through the current reload.
+func reload_progress() -> float:
+	var total := float(weapon.reload_ms)
+	return clampf(1.0 - (_reload_until_msec - Time.get_ticks_msec()) / maxf(total, 1.0), 0.0, 1.0)
+
+
+# ---- wire helpers (used by match_server.gd) ---------------------------------
+
+## Sends an event to every player, including the host's own local player.
+func broadcast(method: StringName, args: Array) -> void:
+	for pid: int in Net.players:
+		send_to(pid, method, args)
+
+
+func send_to(id: int, method: StringName, args: Array) -> void:
+	if id < 0:
+		return                       # a bot: nobody to tell
+	if id == multiplayer.get_unique_id():
+		callv(method, args)
+	else:
+		callv(&"rpc_id", [id, method] + args)
+
+
+# ---- input ---------------------------------------------------------------------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if local_player == null:
+		return
+	if event.is_action_pressed(&"pause"):
+		set_paused(not paused)
+		return
+	# Exam answers: letters are typed while the player stays free to move.
+	if not exam.is_empty() and event is InputEventKey and event.pressed and not event.echo and not paused:
+		var letter := char(event.unicode).to_upper() if event.unicode > 0 else ""
+		if letter.length() == 1 and MatchServer.EXAM_LETTERS.contains(letter):
+			_send_exam_key(letter)
+			return
+	# DEBUG: inflict conditions on yourself to judge how they look.
+	if event is InputEventKey and event.pressed and not event.echo and not paused:
+		match event.physical_keycode:
+			KEY_F1: vision.corrected = not vision.corrected
+			KEY_F2: vision.hit(&"myopia")
+			KEY_F3: vision.hit(&"astigmatism")
+			KEY_F4: vision.hit(&"diplopia")
+			KEY_F5: vision.hit(&"glaucoma")
+			KEY_F6: vision.hit(&"dilation")
+			KEY_F7:
+				vision.hit(&"dazzle")
+				vision.hit(&"afterimage")
+			KEY_F8: vision.timers.clear()
+			KEY_F9:
+				for i in 4:
+					vision.hit(&"cataract")
+
+
+func _physics_process(delta: float) -> void:
+	if server != null:
+		server.tick(delta)
+		if bots != null:
+			bots.tick(delta)
+	round_left = maxf(0.0, round_left - delta)
+	if local_player == null:
+		return
+	vision.tick(delta)
+	rig.squint_target = 1.0 if (local_player.squinting or _force_squint) else 0.0
+	var speed := Vector2(local_player.velocity.x, local_player.velocity.z).length()
+	viewmodel.move_speed = speed
+	viewmodel.grounded = local_player.is_on_floor()
+	_heat = maxf(0.0, _heat - delta * 2.4)
+	bloom = (0.0 if weapon.is_melee() else clampf(speed / 7.5, 0.0, 1.4) + _heat)
+
+	if alive and not level.bounds.has_point(local_player.global_position):
+		var spawn := pick_spawn()
+		local_player.place(spawn.origin, spawn.basis.get_euler().y)
+	if _cheat_teleport:
+		_cheat_clock += delta
+		if _cheat_clock > 0.5:
+			_cheat_clock = 0.0
+			local_player.place(Vector3(randf_range(-15, 15), 0.1, randf_range(-12, 12)))
+
+	var playing := alive and not paused and not round_over and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	_update_stations(delta, playing)
+	if playing:
+		for slot in 3:
+			if Input.is_action_just_pressed(StringName("weapon_%d" % (slot + 1))):
+				_switch_to(slot)
+		if Input.is_action_just_pressed(&"reload"):
+			_ask_reload()
+		if Input.is_action_just_pressed(&"drop_aid"):
+			if vision.aid == &"":
+				hud.show_notice("NOTHING TO DROP")
+			elif vision.has_surgery():
+				hud.show_notice("CAN'T DROP A SURGERY")
+			elif server != null:
+				server.request_drop(1)
+			else:
+				_drop_request.rpc_id(1)
+	_update_spin(playing, delta)
+	_update_scope(playing, delta)
+	_update_attack(playing)
+	_update_alt(playing)
+
+	_send_accum += delta
+	if _send_accum >= SEND_INTERVAL:
+		_send_accum = 0.0
+		var pos := local_player.global_position
+		var yaw := local_player.rotation.y
+		var pitch: float = local_player.head.rotation.x
+		var state_flags: int = local_player.flags() | (FLAG_DILATED if vision.time_left(&"dilation") > 0.0 else 0) \
+			| (FLAG_SPIN if _spin > 0.0 else 0) | (FLAG_SCOPE if (_scope > 0.9 or _focus_held) else 0)
+		if server != null:
+			server.accept_state(1, pos, yaw, pitch, state_flags, true)
+			_relay(1, pos, yaw, pitch, state_flags)
+		elif Net.mode == Net.Mode.CLIENT:
+			_client_state.rpc_id(1, pos, yaw, pitch, state_flags)
+
+
+func _update_stations(delta: float, playing: bool) -> void:
+	near_station = -1
+	if not alive or not exam.is_empty():
+		pass
+	else:
+		for i in stations.size():
+			if stations[i]["kind"] == &"kiosk" and local_player.global_position.distance_to(stations[i]["xform"].origin) < MatchServer.EXAM_RANGE:
+				near_station = i
+	# A gun on the floor whose slot we have already filled: E swaps.
+	swap_offer = &""
+	if alive and exam.is_empty() and near_station < 0:
+		for node: Node3D in _pickup_nodes.values():
+			var offered := Weapons.get_def(node.kind)
+			var gap: Vector3 = node.global_position - local_player.global_position
+			if offered == null or Vector2(gap.x, gap.z).length() >= MatchServer.PICKUP_RADIUS + 0.3 or absf(gap.y) >= 2.0:
+				continue
+			if loadout.has(int(offered.slot)) and loadout[int(offered.slot)]["id"] != offered.id:
+				swap_offer = offered.id
+	if swap_offer != &"" and playing and Input.is_action_just_pressed(&"interact"):
+		if server != null:
+			server.request_swap(1)
+		else:
+			_swap_request.rpc_id(1)
+	if near_station >= 0 and (_auto_exam != "" or (playing and Input.is_action_just_pressed(&"interact"))):
+		if server != null:
+			server.request_interact(1, near_station)
+		else:
+			_interact_request.rpc_id(1, near_station)
+	if (_auto_exam == "right" or _auto_exam == "wrong") and not exam.is_empty():   # "hold" just starts one
+		_auto_exam_clock += delta
+		if _auto_exam_clock > 0.15:
+			_auto_exam_clock = 0.0
+			var want: String = exam["text"][exam["idx"]]
+			_send_exam_key(want if _auto_exam == "right" else ("Z" if want != "Z" else "C"))
+
+
+func _send_exam_key(letter: String) -> void:
+	if server != null:
+		server.exam_key(1, letter)
+	else:
+		_exam_key.rpc_id(1, letter)
+
+
+func _switch_to(slot: int) -> void:
+	if not loadout.has(slot) or slot == held:
+		return
+	held = slot                                 # predicted; the server confirms
+	_spin = 0.0
+	_reload_until_msec = 0
+	_attack_ready_msec = Time.get_ticks_msec() + SWITCH_MS
+	_show_held()
+	if server != null:
+		server.request_switch(1, slot)
+	else:
+		_switch_request.rpc_id(1, slot)
+
+
+func _ask_reload() -> void:
+	var w: Dictionary = loadout[held]
+	var now := Time.get_ticks_msec()
+	if weapon.is_melee() or is_reloading() or now < _reload_asked_msec:
+		return
+	if int(w["mag"]) >= weapon.magazine:
+		return
+	if weapon.recharge_ms > 0:
+		hud.show_notice("%s RECHARGES ON ITS OWN" % weapon.display_name)
+		return
+	if int(w["reserve"]) <= 0:
+		hud.show_notice("NO SPARE ROUNDS")
+		return
+	_reload_asked_msec = now + 400
+	if server != null:
+		server.request_reload(1)
+	else:
+		_reload_request.rpc_id(1)
+
+
+func _wants_fire(playing: bool) -> bool:
+	# Melee has two attacks: left mouse slashes, right mouse stabs.
+	return alive and not round_over and (_auto_fire or (playing and (Input.is_action_pressed(&"fire")
+		or (weapon.is_melee() and Input.is_action_pressed(&"scope")))))
+
+
+## Right mouse brings a scoped weapon to the eye: the view narrows, the gun
+## leaves the screen for the scope picture, the walk slows and the aim drifts.
+func _update_scope(playing: bool, delta: float) -> void:
+	var want := playing and alive and weapon.scope_fov > 0.0 and Input.is_action_pressed(&"scope") and not is_reloading()
+	_scope = move_toward(_scope, 1.0 if (want or (_auto_scope and weapon.scope_fov > 0.0)) else 0.0, delta / 0.16)
+	local_player.scope = _scope
+	local_player.scope_fov = weapon.scope_fov if weapon.scope_fov > 0.0 else local_player.scope_fov
+	local_player.sway_on = bool(Net.settings.get("scope_sway", true))
+	if _scope > 0.5:
+		local_player.speed_scale = minf(local_player.speed_scale, 0.5)
+	viewmodel.visible = _scope < 0.6
+	hud.set_scope(_scope)
+
+
+## The closest glasses or contacts on the floor while our eye is bare:
+## [position, label, colour] for the HUD waypoint, or empty when we can see.
+func focus_held() -> bool:
+	return _focus_held
+
+
+func nearest_aid() -> Array:
+	if not alive or round_over or local_player == null or vision.aid != &"" or vision.corrected or not exam.is_empty():
+		return []
+	# The nearest pair, but a pair that suits these eyes is worth a longer walk:
+	# every dioptre it is off counts as another 10 m.
+	var best: Node3D = null
+	var best_d := INF
+	for node: Node3D in _pickup_nodes.values():
+		if node.kind != &"glasses" and node.kind != &"contacts":
+			continue
+		var d: float = node.global_position.distance_to(local_player.global_position) + 10.0 * absf(node.power - vision.rx_sphere)
+		if d < best_d:
+			best_d = d
+			best = node
+	if best == null:
+		return []
+	return [best.global_position, "%s %s" % [Pickup.LABELS[best.kind], VisionState.signed(best.power)], Pickup.COLORS[best.kind]]
+
+
+## Heavy barrels take time to come up to speed, slow the walk while they
+## turn, and coast down when the trigger is let go.
+func _update_spin(playing: bool, delta: float) -> void:
+	var def := weapon
+	# Right mouse turns the barrels without firing, so the first round is ready when it is needed.
+	var held_spin: bool = def.alt == &"spin" and playing and alive and not round_over and Input.is_action_pressed(&"scope")
+	var turning: bool = def.spinup_ms > 0 and (_wants_fire(playing) or held_spin) and not is_reloading() \
+		and not local_player.squinting and int(loadout[held]["mag"]) > 0
+	if turning and _spin <= 0.0:
+		_spin_began_msec = Time.get_ticks_msec()
+	if def.spinup_ms > 0:
+		_spin = move_toward(_spin, 1.0 if turning else 0.0, delta * 1000.0 / def.spinup_ms * (1.0 if turning else 1.6))
+	else:
+		_spin = 0.0
+	local_player.speed_scale = def.move_scale if _spin > 0.0 else 1.0
+	viewmodel.set_spin(_spin)
+
+
+func _update_attack(playing: bool) -> void:
+	if not _wants_fire(playing):
+		return
+	var now := Time.get_ticks_msec()
+	if now < _attack_ready_msec or is_reloading():
+		return
+	if weapon.spinup_ms > 0 and _spin < 1.0 and int(loadout[held]["mag"]) > 0 and not local_player.squinting:
+		return
+	if local_player.squinting:
+		# Decision (spec left it open): squinting blocks attacking, and says so.
+		hud.show_notice("CAN'T ATTACK WHILE SQUINTING")
+		_attack_ready_msec = now + 600
+		return
+	var def := weapon
+	if not def.is_melee():
+		var w: Dictionary = loadout[held]
+		if int(w["mag"]) <= 0:
+			if def.recharge_ms > 0:
+				if now > _empty_warned_msec:
+					_empty_warned_msec = now + 1500
+					hud.show_notice("RECHARGING")
+			elif int(w["reserve"]) > 0:
+				_ask_reload()
+			elif now > _empty_warned_msec:
+				_empty_warned_msec = now + 1500
+				hud.show_notice("%s IS EMPTY" % def.display_name)
+			return
+		w["mag"] = int(w["mag"]) - 1           # predicted; _ev_ammo is the truth
+		viewmodel.set_ammo(w["mag"], def.magazine)
+		local_player.kick(def.recoil_deg)
+		_heat = minf(1.6, _heat + 0.38)
+		if def.magazine == 1 and int(w["reserve"]) > 0:
+			# A single-shot weapon reloads itself as soon as it has fired.
+			get_tree().create_timer(def.interval_ms / 1000.0).timeout.connect(func() -> void:
+				if weapon == def and alive and int(loadout[held]["mag"]) <= 0 and not is_reloading():
+					_ask_reload())
+	_attack_ready_msec = now + def.interval_ms
+	viewmodel.attack(weapon.is_melee() and ((Input.is_action_pressed(&"scope") and not Input.is_action_pressed(&"fire")) or _auto_stab))
+	var aim: Vector3 = -local_player.camera.global_transform.basis.z
+	if def.alt == &"axis":
+		# The line goes out exactly as the reticle shows it at this instant.
+		if server != null:
+			server.set_bolt_shape(1, bolt_axis, bolt_spread)
+		else:
+			_bolt_shape_request.rpc_id(1, bolt_axis, bolt_spread)
+	if server != null:
+		server.request_attack(1, aim)
+	else:
+		_attack_request.rpc_id(1, aim)
+
+
+## Right mouse, for the secondaries that are an action and not a held state
+## (stab, scope and spin are handled where the primary is).
+func _update_alt(playing: bool) -> void:
+	var def := weapon
+	# Held state: a bolt weapon's far focus. The server reads it from the movement flags.
+	_focus_held = def.alt == &"focus" and playing and alive and not round_over and Input.is_action_pressed(&"scope")
+	viewmodel.set_focus(_focus_held)
+	# A line weapon: its line breathes wide and narrow on its own, and turns while right mouse is held.
+	if def.alt == &"axis":
+		_flex_clock += get_process_delta_time()
+		var breath := 0.5 - 0.5 * cos(_flex_clock * TAU / FLEX_PERIOD_S)
+		bolt_spread = lerpf(def.cone_min_deg, def.cone_deg, breath)
+		if playing and alive and not round_over and Input.is_action_pressed(&"scope"):
+			bolt_axis = fposmod(bolt_axis + AXIS_TURN_DEG_S * get_process_delta_time(), 180.0)
+		viewmodel.set_axis(bolt_axis)
+		viewmodel.set_spread(breath)
+		return
+	var wants := (playing and Input.is_action_just_pressed(&"scope")) or (_auto_alt and alive)
+	if not wants or not alive or round_over or is_reloading() or local_player.squinting:
+		return
+	if def.alt != &"detonate" and def.alt != &"overdose" and def.alt != &"airblast" and def.alt != &"slug":
+		return
+	var now := Time.get_ticks_msec()
+	if def.alt != &"detonate":
+		var w: Dictionary = loadout[held]
+		if now < _attack_ready_msec:
+			return
+		if int(w["mag"]) < def.alt_cost:
+			if now > _empty_warned_msec:
+				_empty_warned_msec = now + 1500
+				hud.show_notice("NEEDS %d ROUNDS LOADED" % def.alt_cost)
+			return
+		w["mag"] = int(w["mag"]) - def.alt_cost      # predicted; _ev_ammo is the truth
+		viewmodel.set_ammo(w["mag"], def.magazine)
+		local_player.kick(def.recoil_deg * 1.6)
+		_attack_ready_msec = now + def.alt_interval_ms
+		viewmodel.attack(true)
+	elif now < _alt_ready_msec:
+		return
+	_alt_ready_msec = now + maxi(def.alt_interval_ms, 100)
+	var aim: Vector3 = -local_player.camera.global_transform.basis.z
+	if server != null:
+		server.request_alt(1, aim)
+	else:
+		_alt_request.rpc_id(1, aim)
+
+
+func _show_held() -> void:
+	var def := weapon
+	viewmodel.set_weapon(def.id)
+	viewmodel.set_axis(bolt_axis)
+	if not def.is_melee():
+		viewmodel.set_ammo(loadout[held]["mag"], def.magazine)
+
+
+# ---- client -> server ----------------------------------------------------------
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func _client_state(pos: Vector3, yaw: float, pitch: float, state_flags: int) -> void:
+	if server == null:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	if Net.players.has(id) and server.accept_state(id, pos, yaw, pitch, state_flags):
+		_relay(id, pos, yaw, clampf(pitch, -1.6, 1.6), state_flags)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _bolt_shape_request(axis_deg: float, spread_deg: float) -> void:
+	if server != null:
+		server.set_bolt_shape(multiplayer.get_remote_sender_id(), axis_deg, spread_deg)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _alt_request(aim: Vector3) -> void:
+	if server != null:
+		server.request_alt(multiplayer.get_remote_sender_id(), aim)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _attack_request(aim: Vector3) -> void:
+	if server != null:
+		server.request_attack(multiplayer.get_remote_sender_id(), aim)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _reload_request() -> void:
+	if server != null and Net.players.has(multiplayer.get_remote_sender_id()):
+		server.request_reload(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _switch_request(slot: int) -> void:
+	if server != null and Net.players.has(multiplayer.get_remote_sender_id()):
+		server.request_switch(multiplayer.get_remote_sender_id(), slot)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _interact_request(station: int) -> void:
+	if server != null:
+		server.request_interact(multiplayer.get_remote_sender_id(), station)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _exam_key(letter: String) -> void:
+	if server != null:
+		server.exam_key(multiplayer.get_remote_sender_id(), letter)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _swap_request() -> void:
+	if server != null:
+		server.request_swap(multiplayer.get_remote_sender_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _drop_request() -> void:
+	if server != null:
+		server.request_drop(multiplayer.get_remote_sender_id())
+
+
+# ---- movement replication ---------------------------------------------------------
+
+## Used by bots.gd, whose "clients" live on the server.
+func relay_state(id: int, pos: Vector3, yaw: float, pitch: float, state_flags: int) -> void:
+	_relay(id, pos, yaw, pitch, state_flags)
+
+
+func _relay(id: int, pos: Vector3, yaw: float, pitch: float, state_flags: int) -> void:
+	if _remotes.has(id):
+		_remotes[id].apply_state(pos, yaw, pitch, state_flags)
+	for pid: int in Net.players:
+		if pid != id and pid > 1:
+			_remote_state.rpc_id(pid, id, pos, yaw, pitch, state_flags)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _remote_state(id: int, pos: Vector3, yaw: float, pitch: float, state_flags: int) -> void:
+	if _remotes.has(id):
+		_remotes[id].apply_state(pos, yaw, pitch, state_flags)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _correct(pos: Vector3) -> void:
+	corrections += 1
+	if local_player != null:
+		local_player.place(pos)
+
+
+func remotes_with_state() -> int:
+	var n := 0
+	for r: Node3D in _remotes.values():
+		if r._has_state:
+			n += 1
+	return n
+
+
+func _sync_remotes() -> void:
+	var me := multiplayer.get_unique_id()
+	for id: int in Net.players:
+		if id == me or _remotes.has(id):
+			continue
+		var r := RemotePlayer.new()
+		r.name = "Remote%d" % id
+		r.display_name = Net.players[id]["name"]
+		r.head = Net.head_of(id)
+		r.visible = false
+		add_child(r)
+		# Until cosmetics exist, everyone gets a readable colour from the 12 free ones.
+		r.body.body_color = BODY_COLORS[absi(id) % BODY_COLORS.size()]
+		_remotes[id] = r
+	for id: int in _remotes.keys():
+		if not Net.players.has(id):
+			_remotes[id].queue_free()
+			_remotes.erase(id)
+			if server != null:
+				server.forget(id)
+
+
+func _process(_delta: float) -> void:
+	for r: Node3D in _remotes.values():
+		if not r.visible and r._has_state and r.alive:
+			r.visible = true
+
+
+# ---- events (run on every player's machine) ---------------------------------------
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_pickup_add(pid: int, kind: StringName, pos: Vector3, power: float = 0.0) -> void:
+	if Net.is_dedicated or _pickup_nodes.has(pid):
+		return
+	var node := Pickup.new()
+	node.kind = kind
+	node.power = power
+	node.position = pos
+	add_child(node)
+	_pickup_nodes[pid] = node
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_pickup_remove(pid: int) -> void:
+	if _pickup_nodes.has(pid):
+		_pickup_nodes[pid].queue_free()
+		_pickup_nodes.erase(pid)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_aid(id: int, kind: StringName, lens_hp: int, wear_left: float, reason: StringName) -> void:
+	if _remotes.has(id):
+		_remotes[id].body.aid = kind
+	if id != multiplayer.get_unique_id() or local_player == null:
+		return
+	vision.aid = kind
+	vision.lens_hp = lens_hp
+	vision.wear_left = wear_left
+	match reason:
+		&"surgery":
+			vision.lasik_clock = 0.0
+			stats["surgeries"] += 1
+			if kind == &"prk":
+				hud.show_notice("PRK COMPLETE  −10 HP\nPRK CAN'T BE REVERSED WITHOUT A DOCTOR")
+			else:
+				hud.show_notice("LASIK COMPLETE  −10 HP\nDR. EYECARE: pick up EYE DROPS before your eye dries out")
+		&"drops":
+			vision.lasik_clock = 0.0
+			hud.show_notice("EYE DROPS — dry-eye clock reset")
+		&"fitted":
+			if kind == &"glasses":
+				# Every pair found is a different frame.
+				vision.glasses_style = randi() % VisionState.GLASSES_STYLES.size()
+				hud.show_notice("%s GLASSES  %s D\n%s" % [VisionState.GLASSES_STYLES[vision.glasses_style], VisionState.signed(vision.lens_power), vision.fit_text()])
+			else:
+				hud.show_notice("CONTACTS  %s D  ·  %d s safe wear, then G to remove\n%s" % [VisionState.signed(vision.lens_power), roundi(wear_left), vision.fit_text()])
+		&"shattered":
+			hud.show_notice("GLASSES SHATTERED")
+		&"dropped":
+			hud.show_notice("AID DROPPED")
+
+
+## phase 0: a round is running with `seconds` left. phase 1: it just ended;
+## `data` holds { scores, awards } and the next round starts in `seconds`.
+## This player's own eyes for the match: sphere and cylinder in dioptres, the
+## cylinder's axis in degrees, and how many dioptres the eye can still focus by.
+@rpc("authority", "call_remote", "reliable")
+func _ev_rx(sphere: float, cyl: float, axis: int, accommodation: float) -> void:
+	if vision == null:
+		return
+	var fresh := not is_equal_approx(vision.rx_sphere, sphere) or not vision.rx_known
+	vision.rx_sphere = sphere
+	vision.rx_cyl = cyl
+	vision.rx_axis = axis
+	vision.accommodation = accommodation
+	vision.rx_known = true
+	if _dev_lens_on:
+		vision.lens_power = sphere if is_nan(_dev_lens) else _dev_lens
+	if fresh and hud != null:
+		hud.show_notice("YOUR EYES THIS MATCH:  %s\n%s" % [vision.rx_text(), vision.rx_plain()])
+
+
+## The strength of the lens now being worn. `exact`: made to this player's own
+## prescription by the kiosk, so it corrects their astigmatism as well.
+## Look-dev: set the axis of our line of bolts, degrees: 0 level, 90 upright.
+func _ev_bolt_axis(deg: int) -> void:
+	bolt_axis = deg
+	if viewmodel != null:
+		viewmodel.set_axis(deg)
+
+
+## For the HUD: [axis in degrees, width in degrees] of the line a line weapon would fire now, or empty.
+func bolt_line() -> Array:
+	if weapon == null or weapon.alt != &"axis" or not alive:
+		return []
+	return [bolt_axis, bolt_spread]
+
+
+## We are about to be hit by a line of bolts lying along this axis: the astigmatism it gives smears the
+## same way, and a wide line (wide = 1) smears far more than a tight one (wide = 0).
+@rpc("authority", "call_remote", "reliable")
+func _ev_cyl_axis(deg: int, wide: float) -> void:
+	if vision != null:
+		vision.cyl_axis_deg = 180 if deg == 0 else deg
+		vision.cyl_axis_set = true
+		vision.cyl_strength = lerpf(VisionState.CYL_TIGHT, VisionState.CYL_WIDE, clampf(wide, 0.0, 1.0))
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_lens(power: float, exact: bool) -> void:
+	if vision == null:
+		return
+	vision.lens_power = power
+	vision.lens_exact = exact
+	if exact and hud != null:
+		hud.show_notice("PRESCRIPTION UPDATED  %s D\nmade for your eyes" % VisionState.signed(power))
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
+	round_left = seconds
+	round_over = phase == 1
+	if phase == 1:
+		stats["rounds_ended"] += 1
+		results = data
+		var total := 0
+		for id: int in data.get("scores", {}):
+			total += int(data["scores"][id]["kills"])
+		stats["last_round_kills"] = total
+	else:
+		stats["rounds_started"] += 1
+		results = {}
+		if vision != null:
+			vision.clear()
+	if local_player != null:
+		local_player.frozen = round_over or not alive
+		exam = {}
+		clinic_station = -1
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_scores(new_scores: Dictionary) -> void:
+	scores = new_scores
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_vitals(new_hp: int, new_armor: int) -> void:
+	if new_hp > hp and hud != null:
+		hud.show_notice("+%d HP" % (new_hp - hp))
+	hp = new_hp
+	armor = new_armor
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_pink(id: int, on: bool, reason: StringName) -> void:
+	if _remotes.has(id):
+		_remotes[id].body.pink = on
+	if id != multiplayer.get_unique_id() or local_player == null:
+		return
+	vision.pink = on
+	if on:
+		hud.show_notice("CONJUNCTIVITIS — you are contagious. Pass a kiosk exam to clear it")
+	elif reason == &"exam":
+		hud.show_notice("CONJUNCTIVITIS CLEARED")
+
+
+## Progress of the local player's surgery, 0..1 (0 = stopped or finished).
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _ev_clinic(station: int, fraction: float) -> void:
+	if local_player == null:
+		return
+	clinic_station = station if fraction > 0.0 else -1
+	clinic_progress = fraction
+	var node: Node3D = stations[station].get("node")
+	if node != null:
+		node.progress = fraction
+
+
+## outcome 0 = a line to read, 1 passed, 2 failed, 3 cancelled. Sent only to the examinee.
+@rpc("authority", "call_remote", "reliable")
+func _ev_exam(outcome: int, station: int, line: int, idx: int, text: String) -> void:
+	if local_player == null:
+		return
+	var kiosk: Node3D = stations[station].get("node")
+	if outcome == 0:
+		exam = {"station": station, "line": line, "idx": idx, "text": text}
+		kiosk.show_line(text, line, idx)
+		return
+	exam = {}
+	match outcome:
+		1:
+			stats["exams_passed"] += 1
+			kiosk.show_message("20/20", Color("5eff8f"))
+			hud.show_notice("20/20 — ARMOR GRANTED")
+		2:
+			stats["exams_failed"] += 1
+			kiosk.show_message("MISREAD", Color("ff5e5e"))
+			hud.show_notice("EXAM FAILED — one misread fails")
+		_:
+			kiosk.show_attract()
+			hud.show_notice("EXAM CANCELLED")
+
+
+## `weapons` is the full loadout for the owner and empty for everyone else.
+@rpc("authority", "call_remote", "reliable")
+func _ev_weapons(id: int, weapons: Dictionary, held_id: StringName) -> void:
+	if _remotes.has(id):
+		_remotes[id].held_weapon = held_id
+	if id != multiplayer.get_unique_id() or local_player == null:
+		return
+	for slot: int in weapons:
+		if not loadout.has(slot) or loadout[slot]["id"] != weapons[slot]["id"]:
+			if weapons[slot]["id"] != Weapons.SPAWN_WEAPON:
+				hud.show_notice("ACQUIRED — %s" % Weapons.get_def(weapons[slot]["id"]).display_name)
+	loadout = weapons.duplicate(true)
+	for slot: int in loadout:
+		if loadout[slot]["id"] == held_id:
+			held = slot
+	_reload_until_msec = 0
+	_show_held()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_ammo(slot: int, mag: int, reserve: int) -> void:
+	if not loadout.has(slot):
+		return
+	loadout[slot]["mag"] = mag
+	loadout[slot]["reserve"] = reserve
+	if slot == held and viewmodel != null:
+		viewmodel.set_ammo(mag, weapon.magazine)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_reload(id: int, weapon_id: StringName) -> void:
+	if id != multiplayer.get_unique_id() or local_player == null:
+		return
+	var def := Weapons.get_def(weapon_id)
+	stats["reloads"] += 1
+	_reload_until_msec = Time.get_ticks_msec() + def.reload_ms
+	viewmodel.reload(def.reload_ms / 1000.0)
+
+
+## A bolt left a prong: draw it flying straight along `dir` until the server ends it.
+@rpc("authority", "call_remote", "reliable")
+func _ev_bolt(bid: int, shooter: int, weapon_id: StringName, from: Vector3, dir: Vector3) -> void:
+	if Net.is_dedicated:
+		return
+	var fx := BoltFx.new()
+	fx.dir = dir
+	fx.speed = Weapons.get_def(weapon_id).bolt_speed
+	add_child(fx)
+	fx.global_position = from
+	# Our own bolts are seen leaving the prongs in our hand; they join the true path within a few metres.
+	if shooter == multiplayer.get_unique_id() and viewmodel != null:
+		fx.launch_offset = viewmodel.muzzle() - (from + dir * 0.6)
+	_bolts[bid] = fx
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_bolt_end(bid: int, at: Vector3, hit_kind: int) -> void:
+	if Net.is_dedicated:
+		return
+	if _bolts.has(bid):
+		var bolt: Node3D = _bolts[bid]
+		_bolts.erase(bid)
+		# It stays stuck in what it hit. In a player, it rides on them; in us, we would only see it from inside.
+		var rider: Node3D = null
+		if hit_kind == 2:
+			for r: Node3D in _remotes.values():
+				if r.visible and Vector2(r.global_position.x - at.x, r.global_position.z - at.z).length() < 0.8:
+					rider = r
+		if hit_kind == 0 or (hit_kind == 2 and rider == null):
+			bolt.queue_free()
+		else:
+			bolt.stick(at, rider)
+	if hit_kind > 0:
+		ShotFx.burst(self, at, Color("ff8fd0") if hit_kind == 2 else Color("ffd0ec"), 8)
+
+
+## A line of talk from a steered robot, shown to everyone.
+@rpc("authority", "call_remote", "reliable")
+func _ev_chat(speaker: String, text: String) -> void:
+	if hud != null:
+		hud.add_chat(speaker, text)
+
+
+## A rocket was launched: draw it flying the same path the server is stepping.
+@rpc("authority", "call_remote", "reliable")
+func _ev_rocket(rid: int, shooter: int, _weapon_id: StringName, origin: Vector3, aim: Vector3) -> void:
+	if Net.is_dedicated:
+		return
+	var fx := RocketFx.new()
+	fx.origin = origin
+	fx.aim = aim
+	fx.speed = Weapons.get_def(_weapon_id).rocket_speed
+	# Our own rocket is seen leaving the cannon in our hands, not our face.
+	if shooter == multiplayer.get_unique_id() and viewmodel != null:
+		fx.launch_from = viewmodel.muzzle()
+	add_child(fx)
+	_rockets[rid] = fx
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_boom(rid: int, at: Vector3, radius: float) -> void:
+	if Net.is_dedicated:
+		return
+	if _rockets.has(rid):
+		_rockets[rid].queue_free()
+		_rockets.erase(rid)
+	ShotFx.boom(self, at, radius)
+
+
+## A Compliance Rifle hit: the victim is outlined through walls for everyone.
+@rpc("authority", "call_remote", "reliable")
+func _ev_inspect(victim: int, seconds: float) -> void:
+	if _remotes.has(victim):
+		_remotes[victim].body.mark(seconds)
+	if victim == multiplayer.get_unique_id():
+		hud.show_notice("SCHEDULED INSPECTION — YOU CAN BE SEEN THROUGH WALLS")
+
+
+## The server shoved us (a blast).
+@rpc("authority", "call_remote", "reliable")
+func _ev_knock(shove: Vector3) -> void:
+	if local_player != null and alive:
+		local_player.shove(shove)
+		stats["knocks"] = int(stats.get("knocks", 0)) + 1
+
+
+## hit_kind: 0 nothing, 1 world, 2 player.
+@rpc("authority", "call_remote", "unreliable")
+func _ev_shot(shooter: int, weapon_id: StringName, from: Vector3, to: Vector3, hit_kind: int) -> void:
+	if Net.is_dedicated:
+		return
+	var def := Weapons.get_def(weapon_id)
+	# Our own tracer leaves the gun in our hand, not our eye.
+	var start := from
+	if shooter == multiplayer.get_unique_id() and viewmodel != null:
+		start = viewmodel.muzzle()
+	elif _remotes.has(shooter):
+		start = from + (to - from).normalized() * 0.6 - Vector3(0, 0.25, 0)
+	if def != null and def.fire_mode == &"cone":
+		ShotFx.puff(self, start, to, tan(deg_to_rad(def.cone_deg)))
+		return
+	ShotFx.tracer(self, start, to)      # stops at whatever it hit
+	if hit_kind == 1:
+		ShotFx.burst(self, to, Color("ffe9b0"), 9)
+	elif hit_kind == 2:
+		ShotFx.burst(self, to, Color("b89cff"), 12)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_hit(victim: int, attacker: int, damage: int, hp_after: int, armor_after: int, conditions: Array, tag: StringName, from: Vector3) -> void:
+	var me := multiplayer.get_unique_id()
+	if local_player == null:
+		return
+	if victim == me:
+		hp = hp_after
+		armor = armor_after
+		for c: StringName in conditions:
+			vision.hit(c)
+		if attacker != 0:
+			hud.on_hurt(from, damage)
+	if attacker == me and victim != me:
+		if stats["hits_dealt"] == 0 and _spin > 0.0:
+			stats["spin_to_first_hit_ms"] = Time.get_ticks_msec() - _spin_began_msec
+		stats["hits_dealt"] += 1
+		if tag == &"eyeshot":
+			stats["eyeshots"] += 1
+		hud.on_hit_confirmed(damage, hp_after <= 0, tag)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringName) -> void:
+	var me := multiplayer.get_unique_id()
+	if _remotes.has(victim):
+		_remotes[victim].alive = false
+		_remotes[victim].body.aid = &""
+		_remotes[victim].body.clear_mark()
+	if local_player == null:
+		return
+	if attacker == me:
+		stats["kills"] += 1
+		if tag == &"eyeshot":
+			hud.show_banner("EYE-SHOT KILL")
+	if victim == me:
+		stats["deaths"] += 1
+		alive = false
+		hp = 0
+		armor = 0
+		vision.clear()               # death wipes everything
+		local_player.frozen = true
+		viewmodel.visible = false
+		hud.show_death(player_name(attacker) if attacker != 0 else str(weapon_id), RESPAWN_MS / 1000.0)
+	hud.add_killfeed(player_name(attacker) if attacker != 0 else "", player_name(victim), weapon_id, tag)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_respawn(id: int, pos: Vector3, yaw: float) -> void:
+	stats["respawns"] += 1
+	if _remotes.has(id):
+		_remotes[id].snap_to(pos, yaw)
+		_remotes[id].alive = true
+	if id == multiplayer.get_unique_id() and local_player != null:
+		alive = true
+		hp = MAX_HP
+		local_player.frozen = round_over
+		local_player.place(pos, yaw)
+		viewmodel.visible = true
+		hud.hide_death()
+
+
+# ---- debug / test hooks -------------------------------------------------------------
+
+## --vision=myopia:5,glaucoma:3   apply N hits of each condition
+## --corrected                    start with clear vision
+## --squint                       hold squint
+## --at=x,y,z,yaw,pitch           place the camera (degrees)
+## --auto-fire                    hold the attack button
+## --aid=glasses [--lens=N]       look-dev: wear an aid the server does not know about
+## --hold=opiagun [--mag=N]       look-dev: hold a weapon the server does not know about
+func _apply_debug_args() -> void:
+	var args := Args.parse()
+	if args.has("corrected"):
+		vision.corrected = true
+	_force_squint = args.has("squint")
+	_cheat_teleport = args.has("cheat-teleport")
+	_auto_fire = args.has("auto-fire")
+	_auto_scope = args.has("auto-scope")
+	_auto_stab = args.has("auto-stab")
+	_auto_alt = args.has("auto-alt")
+	_auto_exam = str(args.get("auto-exam", ""))
+	if args.has("floaters"):
+		rig.floater_count_override = int(args["floaters"])
+	if args.has("pink"):
+		vision.pink = true
+	if args.has("aid"):
+		vision.aid = StringName(args["aid"])
+		# Look-dev: --lens-power=D for a lens of that strength; without it the lens matches the eye.
+		_dev_lens = float(args.get("lens-power", NAN))
+		_dev_lens_on = true
+		vision.lens_hp = int(args.get("lens", VisionState.GLASSES_LENS_HP))
+		vision.glasses_style = int(args.get("glasses-style", 0)) % VisionState.GLASSES_STYLES.size()
+		vision.wear_left = VisionState.CONTACTS_SAFE_S
+		vision.lasik_clock = float(args.get("lasik-clock", 0.0))
+	if args.has("hold"):
+		var def := Weapons.get_def(StringName(args["hold"]))
+		if def != null:
+			loadout[int(def.slot)] = {"id": def.id, "mag": int(args.get("mag", def.magazine)), "reserve": def.reserve}
+			held = int(def.slot)
+			_show_held()
+			# Give it to the server too (once it exists), so look-dev shots really fire.
+			get_tree().create_timer(0.5, true, false, true).timeout.connect(func() -> void:
+				if server != null:
+					var s: Dictionary = server.state(multiplayer.get_unique_id())
+					s["weapons"][int(def.slot)] = {"id": def.id, "mag": def.magazine, "reserve": def.reserve}
+					s["held"] = int(def.slot)
+					if args.has("bolt-axis"):          # look-dev: the line of bolts set to this axis
+						s["bolt_axis"] = float(args["bolt-axis"])
+						_ev_bolt_axis(int(args["bolt-axis"])))
+			if args.has("attack-pose"):
+				viewmodel.freeze_attack_at(float(args["attack-pose"]))
+			if args.has("reload-pose"):
+				viewmodel.reload(def.reload_ms / 1000.0)
+				viewmodel.freeze_reload_at(float(args["reload-pose"]))
+	for part: String in str(args.get("vision", "")).split(",", false):
+		var bits := part.split(":")
+		for i in (int(bits[1]) if bits.size() > 1 else 1):
+			vision.hit(StringName(bits[0]))
+	if args.has("at"):
+		var v := str(args["at"]).split_floats(",")
+		if v.size() >= 3:
+			local_player.place(Vector3(v[0], v[1], v[2]), deg_to_rad(v[3]) if v.size() > 3 else 0.0)
+		if v.size() > 4:
+			local_player.head.rotation.x = deg_to_rad(v[4])
