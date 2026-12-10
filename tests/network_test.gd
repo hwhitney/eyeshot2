@@ -51,7 +51,7 @@ func _init() -> void:
 	# The air-puff gun is a cone: aimed 8 degrees wide of a target 5 m away it still lands.
 	dummy = OS.create_process(exe, base + [addr, "--expect=stay", "--name=Dummy", "--at=-17,0.1,0,0,0"])
 	OS.delay_msec(1500)
-	fails += _case("four off-centre air puffs kill", exe, base + [addr, "--expect=puff", "--auto-fire", "--at=-17,0.1,5,8,-1.5"])
+	fails += _case("five off-centre air puffs kill", exe, base + [addr, "--expect=puff", "--auto-fire", "--at=-17,0.1,5,8,-1.5"])
 	OS.kill(dummy)
 	# The cannon: two rockets on a target 8 m away kill (10 each at the centre), a reload
 	# between them, and the shooter is outside the 6 m blast.

@@ -174,7 +174,7 @@ func _process(_delta: float) -> void:
 	elif _expect == "puff" and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
 		print("AUTOTEST air-puff kill in %d hits, %d eye-shots" % [_game.stats["hits_dealt"], _game.stats["eyeshots"]])
 		_expect = ""
-		_finish(_game.stats["hits_dealt"] == 4 and _game.stats["eyeshots"] == 0)   # 4 x 5 of 20 HP
+		_finish(_game.stats["hits_dealt"] == 5 and _game.stats["eyeshots"] == 0)   # 5 x 4 of 20 HP
 	elif _expect == "rocket" and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
 		print("AUTOTEST rocket kill in %d hits, shooter hp %d" % [_game.stats["hits_dealt"], _game.hp])
 		_expect = ""
