@@ -33,6 +33,7 @@ const Hud := preload("res://src/ui/hud.gd")
 const Pickup := preload("res://src/game/pickup.gd")
 const ShotFx := preload("res://src/fx/shot_fx.gd")
 const Kiosk := preload("res://src/props/kiosk.gd")
+const Eggs := preload("res://src/game/eggs.gd")
 const Clinic := preload("res://src/props/clinic.gd")
 
 const SEND_INTERVAL := 1.0 / 30.0
@@ -77,8 +78,7 @@ var near_station := -1
 var props: Array = []
 var near_prop := -1
 var _prop_ready: Dictionary = {}     # index -> when it can be used again (msec, our best guess)
-var whiteboard_lines: PackedStringArray = ["DAYS SINCE LAST EYE-SHOT: 0", "REMINDER: KIOSKS ARE NOT COVER", "20/20 OR NOTHING",
-	"WHO KEEPS MOVING THE PALLET TRUCKS", "PVT BUILD SHIPS FRIDAY (REALLY)", "HANDLE WITH CAR", "LENS CLOTHS ARE NOT NAPKINS"]
+var whiteboard_lines: PackedStringArray = Eggs.board_lines()
 ## The local player's surgery in progress: station index (or -1) and 0..1.
 var clinic_station := -1
 var clinic_progress := 0.0
@@ -153,6 +153,10 @@ func _ready() -> void:
 	loadout = {int(spawn_weapon.slot): {"id": spawn_weapon.id, "mag": 0, "reserve": 0}}
 	stations = level.stations()
 	props = level.props()
+	if not Net.is_dedicated:
+		var eggs := Eggs.new()
+		eggs.game = self
+		add_child(eggs)
 	var dummies := level.get_node_or_null("Dummies")
 	if dummies != null and not Net.is_dedicated:
 		var n := 0
@@ -965,11 +969,11 @@ func _ev_exam(outcome: int, station: int, line: int, idx: int, text: String) -> 
 	match outcome:
 		1:
 			stats["exams_passed"] += 1
-			kiosk.show_message("20/20", Color("5eff8f"))
+			kiosk.show_message(Eggs.exam_text(true), Color("5eff8f"))
 			hud.show_notice("20/20 — ARMOR GRANTED")
 		2:
 			stats["exams_failed"] += 1
-			kiosk.show_message("MISREAD", Color("ff5e5e"))
+			kiosk.show_message(Eggs.exam_text(false), Color("ff5e5e"))
 			hud.show_notice("EXAM FAILED — one misread fails")
 		_:
 			kiosk.show_attract()
@@ -1434,6 +1438,22 @@ func _count_toward_loot(at: Vector3) -> void:
 	hud.show_notice("LOOT DROPPED — GO AND GET IT")
 
 
+## The golden eye (eggs.gd) was found: it pays out a loot capsule on the spot.
+func found_golden_eye(at: Vector3) -> void:
+	hud.show_banner("YOU FOUND THE GOLDEN EYE")
+	stats["golden_eye"] = 1
+	var item := Cosmetics.roll(Prefs.owned)
+	if item == "":
+		hud.show_notice("...AND YOU ALREADY OWN EVERYTHING. RESPECT")
+		return
+	var drop := LootDrop.new()
+	drop.item = item
+	drop.taker = local_player
+	add_child(drop)
+	drop.global_position = at
+	drop.opened.connect(_loot_opened)
+
+
 func _loot_opened(item: String) -> void:
 	if not Prefs.owned.has(item):
 		Prefs.owned.append(item)
@@ -1495,6 +1515,9 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 				hud.show_notice("THE BOARD SAYS: " + whiteboard_lines[int(args[0]) % whiteboard_lines.size()])
 			elif prop["kind"] == &"standby":
 				PropFx.hop(node)
+		_:
+			if level.has_method("prop_event"):       # things only one level has: it draws them itself
+				level.prop_event(idx, prop, action, args)
 
 
 @rpc("authority", "call_remote", "reliable")

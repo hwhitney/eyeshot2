@@ -1,4 +1,5 @@
 extends "res://src/game/level.gd"
+const Eggs := preload("res://src/game/eggs.gd")
 ## THE WAREHOUSE: the distribution centre S1+ kiosks ship from.
 ##
 ## The scene file (written by tools/gen_warehouse.py) holds the modelled parts,
@@ -431,7 +432,7 @@ func _build_stencils() -> void:
 			var serial := "%s-%04d" % [phase, 1200 + unit * 3 + level]
 			for side: float in [-1.0, 1.0]:
 				var label := Label3D.new()
-				label.text = "EYEBOT KIOSK S1+\n%s   TOP ↑↑\nHandle with car   小心轻放" % serial
+				label.text = "EYEBOT KIOSK S1+\n%s   TOP ↑↑\n%s   小心轻放" % [serial, Eggs.stencil()]
 				label.font_size = 40
 				label.pixel_size = 0.0036
 				label.modulate = STENCIL

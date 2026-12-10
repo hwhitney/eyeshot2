@@ -526,6 +526,28 @@ func _show_page(which: String) -> void:
 		_fill_locker()
 
 
+## Type EYEBOT on the title screen (in-jokes on): the robot takes a bow, and
+## the "Handle with car" spray is yours.
+var _typed := ""
+var _spin := 0.0
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not visible or not Prefs.easter_eggs or not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	_typed = (_typed + char(event.unicode).to_upper()).right(6)
+	if _typed != "EYEBOT":
+		return
+	_typed = ""
+	_spin = TAU * 2.0
+	if not Prefs.owned.has("spray:handle"):
+		Prefs.owned.append("spray:handle")
+		Prefs.put(&"owned", Prefs.owned)
+		_set_status("HANDLE WITH CAR  ·  a spray, for knowing the name", C_CYAN)
+		_fill_locker()
+	else:
+		_set_status("YES, THAT IS US", C_CYAN)
+
+
 func _next_tip() -> void:
 	_tip.text = "TIP   " + TIPS[randi() % TIPS.size()]
 
@@ -732,7 +754,8 @@ func _process(delta: float) -> void:
 	if _preview_bot != null:
 		# Facing us, turning gently from side to side so the hat and the head show.
 		var to_cam := STAGE_EYE - _preview_bot.position
-		_preview_bot.rotation.y = atan2(-to_cam.x, -to_cam.z) + 0.55 * sin(_clock * 0.5) - 0.15
+		_preview_bot.rotation.y = atan2(-to_cam.x, -to_cam.z) + 0.55 * sin(_clock * 0.5) - 0.15 + _spin
+		_spin = move_toward(_spin, 0.0, delta * 7.0)
 	if _stage_cam != null:
 		_stage_cam.position = STAGE_EYE + Vector3(0.10 * sin(_clock * 0.23), 0.04 * sin(_clock * 0.31), 0.0)
 		_stage_cam.rotation.y = deg_to_rad(STAGE_YAW + 0.9 * sin(_clock * 0.17))
