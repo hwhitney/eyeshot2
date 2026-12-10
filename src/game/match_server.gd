@@ -73,6 +73,8 @@ var bolts: Array = []
 var _next_bolt_id := 1
 ## Set by the playtest recorder (src/dev/playtest.gd): called with (kind, data) as things happen.
 var tap: Callable = Callable()
+## The usable things in the level (forklift, extinguishers, the breaker...).
+var props: RefCounted = preload("res://src/game/prop_server.gd").new()
 var _synced: Dictionary = {}    # peers already sent the current world state
 
 # Match flow: a timed free-for-all round, a short results pause, then the next round.
@@ -98,6 +100,7 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 	pink_after_damage = int(args.get("pink-damage", pink_after_damage))
 	round_seconds = float(Net.settings["round_seconds"])
 	round_ends_msec = Time.get_ticks_msec() + int(round_seconds * 1000.0)
+	props.setup(self, game, game.level.props())
 	for point: Dictionary in game.level.pickup_points():
 		_homes.append({"kind": point["kind"], "pos": point["pos"], "respawn_at": 0})
 		_add_pickup(point["kind"], point["pos"], VisionState.GLASSES_LENS_HP, 0.0, _homes.size() - 1)
@@ -293,6 +296,7 @@ func tick(delta: float) -> void:
 		return
 	_tick_rockets(delta)
 	_tick_bolts(delta)
+	props.tick()
 
 	for i in _homes.size():
 		var home: Dictionary = _homes[i]
@@ -409,6 +413,7 @@ func _sync_new_peers() -> void:
 			if other != id:
 				game.send_to(id, &"_ev_weapons", [other, {}, o["weapons"][o["held"]]["id"]])
 		_send_weapons(id, state(id))
+		props.sync_to(id)
 
 
 ## A ray against the level only. The hosting player's body is a physics object
@@ -587,6 +592,7 @@ func _hitscan(shooter: int, def: WeaponDef, origin: Vector3, aim: Vector3, speed
 	if not wall.is_empty():
 		reach = origin.distance_to(wall["position"])
 		hit_kind = 1
+		props.shot_at(wall["position"])
 
 	var victim := 0
 	var mult := 1.0

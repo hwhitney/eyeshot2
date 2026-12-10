@@ -509,6 +509,8 @@ func _process(delta: float) -> void:
 			"█".repeat(filled) + "░".repeat(20 - filled)]
 	elif game.near_station >= 0:
 		_prompt.text = "E   BEGIN VISION TEST\npass for full health and armor"
+	elif game.near_prop >= 0:
+		_prompt.text = "E   " + game.prop_prompt()
 	elif game.swap_offer != &"":
 		var offered := Weapons.get_def(game.swap_offer)
 		_prompt.text = "E   TAKE THE %s\nyour %s stays here" % [offered.display_name, Weapons.get_def(game.loadout[int(offered.slot)]["id"]).display_name]

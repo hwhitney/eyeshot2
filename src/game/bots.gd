@@ -101,6 +101,16 @@ func tick(delta: float) -> void:
 		if not s["alive"]:
 			b["was_alive"] = false
 			continue
+		# Robots fiddle with things too: now and then one uses whatever it is passing.
+		if clock > float(b.get("fiddle_at", 0.0)):
+			b["fiddle_at"] = clock + randf_range(1.5, 3.0)
+			for i in server.props.props.size():
+				var thing: Dictionary = server.props.props[i]
+				if thing["kind"] in [&"whiteboard", &"standby"] or randf() > 0.3:
+					continue
+				if Vector2(thing["pos"].x - b["pos"].x, thing["pos"].z - b["pos"].z).length() < 2.4:
+					server.props.request_use(b["id"], i, Vector3.FORWARD.rotated(Vector3.UP, b["yaw"]))
+					break
 		if not b["was_alive"]:
 			# Just respawned: the server chose where.
 			b["was_alive"] = true
@@ -131,7 +141,7 @@ func _think(b: Dictionary, s: Dictionary, delta: float, clock: float) -> void:
 	var impaired: bool = Time.get_ticks_msec() < int(s["impaired_until"])
 	var bare: bool = s["aid"] == &""
 	# An uncorrected or impaired eye sees less far and aims worse.
-	var sight: float = tier["sight"] * (0.45 if bare else 1.0) * (0.6 if impaired else 1.0)
+	var sight: float = tier["sight"] * (0.45 if bare else 1.0) * (0.6 if impaired else 1.0) * (0.4 if server.props.is_dark() else 1.0)
 	var noise: float = tier["noise"] * (1.8 if bare else 1.0) * (1.7 if impaired else 1.0)
 
 	# Perception, a few times a second
@@ -384,7 +394,7 @@ func _nearest_visible(b: Dictionary, sight: float) -> int:
 			continue
 		var their: Vector3 = server.last[id]["pos"] + Vector3(0, EYE, 0)
 		var d := eye.distance_to(their)
-		if d < best_d and server.world_ray(eye, their).is_empty():
+		if d < best_d and server.world_ray(eye, their).is_empty() and not server.props.smoke_between(eye, their):
 			best_d = d
 			best = id
 	return best

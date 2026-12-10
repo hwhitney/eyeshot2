@@ -1,0 +1,20 @@
+sessions 4   match time 1196 s   deaths 176   runs with script errors 0
+
+WEAPON          shots  hits  hit%%  dmg   kills  kill%%  median range
+tonometer         318   293    92  1252     49    28%    5.4 m
+astigmatism       740   263    36   780     36    20%    1.6 m
+opiagun          1143   225    20   925     35    20%    3.0 m
+gatling          1189   175    15   530     25    14%    7.2 m
+penlight           94    61    65   386     17    10%    2.3 m
+cannon             71    60    85   379     12     7%    2.7 m
+compliance         24     4    17    48      2     1%    5.5 m
+tags: {('penlight', 'backstab'): 2, ('gatling', 'eyeshot'): 9, ('tonometer', 'eyeshot'): 20, ('opiagun', 'eyeshot'): 9, ('astigmatism', 'eyeshot'): 5}
+
+life length: median 19.2 s, shortest tenth under 7.5 s
+fight length (first hit to death): median 5.4 s
+seconds from spawn to an aid: median 1.6, slowest tenth over 6.1
+aids: {('contacts', 'fitted'): 107, ('glasses', 'fitted'): 94, ('none', ''): 92, ('none', 'shattered'): 86, ('none', 'dropped'): 11}
+pickups taken: {'contacts': 107, 'glasses': 94, 'tonometer': 61, 'opiagun': 71, 'health': 67, 'gatling': 16, 'astigmatism': 45, 'cannon': 21, 'compliance': 6}
+exams: {}
+deaths by zone: [(('floor', 'mid', 'S'), 61), (('floor', 'mid', 'mid'), 41), (('floor', 'E', 'S'), 19), (('floor', 'mid', 'N'), 16), (('floor', 'E', 'mid'), 13), (('floor', 'W', 'S'), 11), (('floor', 'W', 'mid'), 8), (('floor', 'W', 'N'), 4)]
+stood still over 20 s (seconds, who, where, run): []

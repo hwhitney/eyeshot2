@@ -31,6 +31,26 @@ func stations() -> Array[Dictionary]:
 	return out
 
 
+## Things a player can use with E: [{ "kind": StringName, "xform": Transform3D,
+## "node": Node3D, "solid": the CollisionShape3D that moves with it, or null }].
+## Children of "Props" are matched by the start of their name.
+const PROP_KINDS := {"Forklift": &"forklift", "PalletJack": &"jack", "Extinguisher": &"extinguisher", "Desk": &"desk",
+	"Cabinet": &"cabinet", "Opened": &"crate", "Breaker": &"breaker", "Whiteboard": &"whiteboard", "Standby": &"standby"}
+
+func props() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var holder := get_node_or_null("Props")
+	if holder == null:
+		return out
+	for child in holder.get_children():
+		for prefix: String in PROP_KINDS:
+			if str(child.name).begins_with(prefix) and child is Node3D:
+				var solid := get_node_or_null("Solid/%sSolid" % child.name)
+				out.append({"kind": PROP_KINDS[prefix], "xform": (child as Node3D).global_transform, "node": child, "solid": solid})
+				break
+	return out
+
+
 func spawn_points() -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
 	var holder := get_node_or_null("Spawns")

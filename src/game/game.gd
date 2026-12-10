@@ -19,6 +19,8 @@ const RemotePlayer := preload("res://src/player/remote_player.gd")
 const RocketFx := preload("res://src/fx/rocket_fx.gd")
 const BoltFx := preload("res://src/fx/bolt_fx.gd")
 const Ragdoll := preload("res://src/fx/ragdoll.gd")
+const PropServer := preload("res://src/game/prop_server.gd")
+const PropFx := preload("res://src/props/prop_fx.gd")
 const Eyebot := preload("res://src/characters/eyebot.gd")
 const Viewmodel := preload("res://src/player/viewmodel.gd")
 const VisionRig := preload("res://src/vision/vision_rig.gd")
@@ -66,6 +68,12 @@ var alive := true
 var stations: Array[Dictionary] = []
 ## The station the local player could use right now, or -1.
 var near_station := -1
+## Usable things in the level (see Level.props) and the one we could use now, or -1.
+var props: Array = []
+var near_prop := -1
+var _prop_ready: Dictionary = {}     # index -> when it can be used again (msec, our best guess)
+var whiteboard_lines: PackedStringArray = ["DAYS SINCE LAST EYE-SHOT: 0", "REMINDER: KIOSKS ARE NOT COVER", "20/20 OR NOTHING",
+	"WHO KEEPS MOVING THE PALLET TRUCKS", "PVT BUILD SHIPS FRIDAY (REALLY)", "HANDLE WITH CAR", "LENS CLOTHS ARE NOT NAPKINS"]
 ## The local player's surgery in progress: station index (or -1) and 0..1.
 var clinic_station := -1
 var clinic_progress := 0.0
@@ -136,6 +144,7 @@ func _ready() -> void:
 	var spawn_weapon := Weapons.get_def(Weapons.SPAWN_WEAPON)
 	loadout = {int(spawn_weapon.slot): {"id": spawn_weapon.id, "mag": 0, "reserve": 0}}
 	stations = level.stations()
+	props = level.props()
 	var dummies := level.get_node_or_null("Dummies")
 	if dummies != null and not Net.is_dedicated:
 		var n := 0
@@ -377,6 +386,26 @@ func _update_stations(delta: float, playing: bool) -> void:
 				continue
 			if loadout.has(int(offered.slot)) and loadout[int(offered.slot)]["id"] != offered.id:
 				swap_offer = offered.id
+	near_prop = -1
+	if alive and exam.is_empty() and near_station < 0 and swap_offer == &"":
+		var eye: Vector3 = local_player.camera.global_position
+		var look: Vector3 = -local_player.camera.global_transform.basis.z
+		var best := 0.5
+		var now := Time.get_ticks_msec()
+		for i in props.size():
+			var gap: Vector3 = (props[i]["node"] as Node3D).global_position + Vector3(0, 1.0, 0) - eye
+			if Vector2(gap.x, gap.z).length() > PropServer.USE_RANGE or absf(gap.y) > 2.2 or now < int(_prop_ready.get(i, 0)):
+				continue
+			var facing := look.dot(gap.normalized())
+			if facing > best:
+				best = facing
+				near_prop = i
+	if near_prop >= 0 and playing and Input.is_action_just_pressed(&"interact"):
+		var look: Vector3 = -local_player.camera.global_transform.basis.z
+		if server != null:
+			server.props.request_use(1, near_prop, look)
+		else:
+			_use_request.rpc_id(1, near_prop, look)
 	if swap_offer != &"" and playing and Input.is_action_just_pressed(&"interact"):
 		if server != null:
 			server.request_swap(1)
@@ -1127,6 +1156,19 @@ func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringNam
 	hud.add_killfeed(player_name(attacker) if attacker != 0 else "", player_name(victim), weapon_id, tag)
 
 
+func _dev_use(kind: StringName) -> void:
+	var best := -1
+	for i in props.size():
+		if props[i]["kind"] == kind and (best < 0 or props[i]["xform"].origin.distance_to(local_player.global_position) < props[best]["xform"].origin.distance_to(local_player.global_position)):
+			best = i
+	if best >= 0:
+		var was: Vector3 = server.last[1]["pos"]
+		server.last[1]["pos"] = server.props.props[best]["pos"]
+		server.props.request_use(1, best, -local_player.camera.global_transform.basis.z)
+		server.last[1]["pos"] = was
+		print("DEV used %s at %s" % [kind, props[best]["xform"].origin])
+
+
 func _dev_knock_out(me_dies: bool, with: StringName) -> void:
 	var me := multiplayer.get_unique_id()
 	var near := 0
@@ -1250,6 +1292,65 @@ func _update_death_cam(delta: float) -> void:
 	_death_cam.global_transform.basis = _death_cam.global_transform.basis.slerp(aim.basis, k)
 
 
+@rpc("any_peer", "call_remote", "reliable")
+func _use_request(idx: int, facing: Vector3) -> void:
+	if server != null and facing.is_finite():
+		server.props.request_use(multiplayer.get_remote_sender_id(), idx, facing)
+
+
+## What the E prompt says for the thing in front of us.
+func prop_prompt() -> String:
+	return str(PropServer.KINDS[props[near_prop]["kind"]][0]) if near_prop >= 0 else ""
+
+
+## Something in the level was used. args depend on the action (see prop_server.gd).
+@rpc("authority", "call_remote", "reliable")
+func _ev_prop(idx: int, action: StringName, args: Array) -> void:
+	if idx < 0 or idx >= props.size():
+		return
+	var prop: Dictionary = props[idx]
+	var node: Node3D = prop["node"]
+	_prop_ready[idx] = Time.get_ticks_msec() + int(float(PropServer.KINDS[prop["kind"]][1]) * 1000.0)
+	stats["props"] = int(stats.get("props", 0)) + 1
+	match action:
+		&"at":
+			PropFx.place(prop, args[0])
+			_prop_ready[idx] = 0
+		&"drive":
+			var t := create_tween()
+			t.tween_method(func(p: Vector3) -> void: PropFx.place(prop, p), args[0], args[1], args[2])
+			t.tween_interval(args[3])
+			t.tween_method(func(p: Vector3) -> void: PropFx.place(prop, p), args[1], args[0], args[4]).set_trans(Tween.TRANS_SINE)
+		&"roll":
+			var t := create_tween()
+			t.tween_method(func(p: Vector3) -> void: PropFx.place(prop, p), args[0], args[1], args[2]).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		&"smoke":
+			PropFx.smoke(self, args[0], args[1], PropServer.SMOKE_RADIUS)
+		&"open":
+			PropFx.hop(node)
+		&"cameras":
+			if int(args[0]) == multiplayer.get_unique_id():
+				for id: int in _remotes:
+					if _remotes[id].alive:
+						_remotes[id].body.mark(args[1])
+				if hud != null:
+					hud.show_notice("CAMERAS UP — EVERYONE OUTLINED")
+			elif hud != null:
+				hud.show_notice("%s IS WATCHING THE CAMERAS" % player_name(args[0]).to_upper())
+		&"dark":
+			if level.has_method("set_dark"):
+				level.set_dark(args[0])
+			if vision != null:
+				vision.dark_left = float(args[0])
+			if hud != null:
+				hud.show_notice("LIGHTS OUT — %s THREW THE BREAKER" % player_name(args[1]).to_upper())
+		&"show":
+			if hud != null and prop["kind"] == &"whiteboard":
+				hud.show_notice("THE BOARD SAYS: " + whiteboard_lines[int(args[0]) % whiteboard_lines.size()])
+			elif prop["kind"] == &"standby":
+				PropFx.hop(node)
+
+
 @rpc("authority", "call_remote", "reliable")
 func _ev_respawn(id: int, pos: Vector3, yaw: float) -> void:
 	stats["respawns"] += 1
@@ -1288,6 +1389,10 @@ func _apply_debug_args() -> void:
 	_auto_exam = str(args.get("auto-exam", ""))
 	# Look-dev: --die=S knocks us out after S seconds (blamed on the nearest robot);
 	# --drop=S knocks out the nearest robot instead. --with=weapon picks the weapon.
+	# Look-dev: --use=breaker@3 uses the nearest thing of that kind after 3 seconds.
+	if args.has("use") and multiplayer.is_server():
+		var what := str(args["use"]).split("@")
+		get_tree().create_timer(float(what[1]) if what.size() > 1 else 2.0).timeout.connect(_dev_use.bind(StringName(what[0])))
 	for hook: String in ["die", "drop"]:
 		if args.has(hook) and multiplayer.is_server():
 			var with := StringName(args.get("with", "opiagun"))

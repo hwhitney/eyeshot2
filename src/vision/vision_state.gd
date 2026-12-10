@@ -10,6 +10,9 @@ const BARE_EYE_D := 4.4          ## kept for old callers: a typical uncorrected 
 ## 0.26 degrees. This one number sets how strong every dioptre looks.
 const PUPIL_MM := 4.5
 const DILATED_PUPIL_MM := 7.5
+## In the dark the pupil opens up, and a wider pupil makes every bit of
+## uncorrected error blur more (the reason night driving is harder).
+const DARK_PUPIL_MM := 6.8
 ## LASIK dry eye at its worst: the tear film scatters like this much defocus.
 const DRY_EYE_D := 2.5
 const SQUINT_FACTOR := 4.0 / 7.0 ## squinting cuts blur from ~7 px to ~4 px
@@ -68,6 +71,8 @@ var corrected := false
 ## Set from server events; the server owns the real state.
 var aid: StringName = &""
 var lens_hp := 0                 ## glasses durability left
+var dark_left := 0.0             ## seconds of blackout left (the hall lights are off)
+var _dark := 0.0                 ## 0..1, how far the pupil has opened for it
 var wear_left := 0.0             ## contacts: safe seconds left (<= 0 means hypoxic)
 var lasik_clock := 0.0           ## seconds since LASIK or the last eye drops
 ## Conjunctivitis (pink eye). Cosmetic for now: a pink wash for the sufferer,
@@ -139,7 +144,14 @@ func hit(id: StringName) -> void:
 		timers[id] = minf(time_left(id) + d.seconds_per_hit, d.cap_seconds)
 
 
+## 0..1: how dark-adapted the pupil is. It opens over a second or so and closes faster.
+func dark_amount() -> float:
+	return _dark
+
+
 func tick(delta: float) -> void:
+	dark_left = maxf(0.0, dark_left - delta)
+	_dark = move_toward(_dark, 1.0 if dark_left > 0.0 else 0.0, delta * (0.9 if dark_left > 0.0 else 2.5))
 	for id: StringName in timers.keys():
 		timers[id] -= delta
 		if timers[id] <= 0.0:

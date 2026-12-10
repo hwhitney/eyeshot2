@@ -15,7 +15,17 @@ const VIOLET := Color("5736d9")
 const STENCIL := Color("2a2622")
 
 
+var _dim: Array = []             # [object, property, lit value, dark value]
+var _dark_tween: Tween
+
+
 func _ready() -> void:
+	# The main breaker, on the east wall: a usable thing, so the server needs it too.
+	var breaker := Node3D.new()
+	breaker.name = "Breaker0"
+	breaker.position = Vector3(HX - 0.12, 0.0, 3.0)
+	breaker.rotation.y = -PI / 2.0
+	$Props.add_child(breaker)
 	if DisplayServer.get_name() == "headless":
 		return                       # a dedicated server or a test: collision and markers are all it needs
 	var mats := _materials()
@@ -26,6 +36,95 @@ func _ready() -> void:
 	_build_under_deck()
 	_build_signs()
 	_build_stencils()
+	_build_breaker(breaker)
+	# What goes dark when the breaker is thrown: every lamp, the daylight, the glass.
+	var stack: Array = [self]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is Light3D:
+			_dim.append([n, "light_energy", (n as Light3D).light_energy, (n as Light3D).light_energy * 0.05])
+		stack.append_array(n.get_children())
+	var env: Environment = $WorldEnvironment.environment
+	_dim.append([env, "ambient_light_energy", env.ambient_light_energy, 0.13])
+	_dim.append([mats["skyglass"], "emission_energy_multiplier", 2.4, 0.05])
+	if _lamp_lens != null:
+		_dim.append([_lamp_lens, "emission_energy_multiplier", 6.0, 0.08])
+
+
+## Lights out for `seconds`, then back on with a flicker.
+func set_dark(seconds: float) -> void:
+	if _dim.is_empty():
+		return
+	if _dark_tween != null:
+		_dark_tween.kill()
+	_dark_tween = create_tween()
+	_dark_tween.tween_method(_set_light_level, 1.0, 0.0, 0.25)
+	_dark_tween.tween_interval(maxf(0.1, seconds - 1.2))
+	var was := 0.0
+	for step: Array in [[0.5, 0.06], [0.1, 0.08], [0.8, 0.07], [0.3, 0.10], [1.0, 0.5]]:
+		_dark_tween.tween_method(_set_light_level, was, step[0], step[1])
+		was = step[0]
+
+
+var _light_level := 1.0
+var _lamp_lens: StandardMaterial3D
+
+func _set_light_level(f: float) -> void:
+	_light_level = f
+	for d: Array in _dim:
+		d[0].set(d[1], lerpf(d[3], d[2], f))
+
+
+func _build_breaker(at: Node3D) -> void:
+	var box := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.62, 0.86, 0.2)
+	box.mesh = bm
+	box.material_override = _surface(Color("59626e"), 0.5, 0.4, 0, Color.BLACK, 0.2)
+	box.position = Vector3(0, 1.45, 0.1)
+	at.add_child(box)
+	var door := MeshInstance3D.new()
+	var dm := BoxMesh.new()
+	dm.size = Vector3(0.52, 0.5, 0.03)
+	door.mesh = dm
+	door.material_override = _surface(Color("f2b61c"), 0.55, 0.0, 0, Color.BLACK, 0.3)
+	door.position = Vector3(0, 1.56, 0.215)
+	at.add_child(door)
+	var lever := MeshInstance3D.new()
+	var lm := CylinderMesh.new()
+	lm.top_radius = 0.022
+	lm.bottom_radius = 0.022
+	lm.height = 0.34
+	lever.mesh = lm
+	lever.material_override = _surface(Color("c8291f"), 0.4, 0.2, 0, Color.BLACK, 0.0)
+	lever.position = Vector3(0.36, 1.5, 0.14)
+	lever.rotation.x = -0.6
+	at.add_child(lever)
+	var knob := MeshInstance3D.new()
+	var km := SphereMesh.new()
+	km.radius = 0.05
+	km.height = 0.1
+	knob.mesh = km
+	knob.material_override = lever.material_override
+	knob.position = Vector3(0.36, 1.64, 0.235)
+	at.add_child(knob)
+	var conduit := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.035
+	cm.bottom_radius = 0.035
+	cm.height = 5.0
+	conduit.mesh = cm
+	conduit.material_override = box.material_override
+	conduit.position = Vector3(0, 4.38, 0.06)
+	at.add_child(conduit)
+	var label := Label3D.new()
+	label.text = "MAIN BREAKER\nDANGER 480 V"
+	label.font_size = 40
+	label.pixel_size = 0.0014
+	label.modulate = STENCIL
+	label.outline_size = 0
+	label.position = Vector3(0, 1.56, 0.233)
+	at.add_child(label)
 
 
 # ------------------------------------------------------------------ materials
@@ -188,6 +287,7 @@ func _build_lamps() -> void:
 	rod.height = 0.9
 	var housing := _surface(Color("1d2026"), 0.45, 0.5, 0, Color.BLACK, 0.0)
 	var lit := _glow(Color("fff2d8"), 6.0)
+	_lamp_lens = lit
 	for x: float in [-30.0, -18.0, -6.0, 6.0, 18.0, 30.0]:
 		for z: float in [-22.5, -7.5, 7.5, 22.5]:
 			var lamp := Node3D.new()

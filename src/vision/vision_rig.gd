@@ -122,6 +122,7 @@ func depth_at_centre() -> float:
 ## turned into pixels by the field of view the player normally plays at.
 func px_per_diopter() -> float:
 	var pupil_mm := lerpf(VisionState.PUPIL_MM, VisionState.DILATED_PUPIL_MM, state.dilation_amount())
+	pupil_mm = maxf(pupil_mm, lerpf(VisionState.PUPIL_MM, VisionState.DARK_PUPIL_MM, state.dark_amount()))
 	pupil_mm *= lerpf(1.0, VisionState.SQUINT_FACTOR, _squint)      # squinting is a smaller aperture
 	return 0.25 * pupil_mm * 0.001 * float(get_tree().root.size.y) / deg_to_rad(Prefs.fov)
 

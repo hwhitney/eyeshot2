@@ -1,0 +1,181 @@
+extends RefCounted
+## The server's side of the things in a level that players can use with E:
+## what each one does, how often, and who gets hurt. Clients only draw the
+## result (see game.gd `_ev_prop` and src/props/prop_fx.gd).
+
+const USE_RANGE := 2.8
+## kind -> [prompt shown to the player, seconds before it can be used again]
+const KINDS := {
+	&"extinguisher": ["SET OFF THE EXTINGUISHER\nfills the aisle with a cloud nobody sees through", 22.0],
+	&"forklift": ["SEND THE FORKLIFT\nit charges ahead and flattens whoever is in the way", 12.0],
+	&"jack": ["SHOVE THE PALLET TRUCK\nit rolls the way you are facing", 1.4],
+	&"desk": ["CHECK THE CAMERAS\nshows you everyone through the walls for a moment", 40.0],
+	&"cabinet": ["SEARCH THE CABINET\nthere may be something useful in it", 40.0],
+	&"crate": ["RUMMAGE IN THE CRATE\nsomebody left kit in here", 30.0],
+	&"breaker": ["THROW THE BREAKER\nlights out: pupils widen and everything blurs", 45.0],
+	&"whiteboard": ["WIPE THE BOARD\nsee what is under it", 2.0],
+	&"standby": ["WAKE THE KIOSK\nit is not on the floor plan yet", 6.0],
+}
+const SMOKE_S := 9.0
+const SMOKE_RADIUS := 4.2
+const DARK_S := 10.0
+const CAMERA_S := 4.0
+
+var server: RefCounted
+var game: Node
+var props: Array = []            # { kind, pos, yaw, ready_at, run }
+var smokes: Array = []           # { pos, until }
+var dark_until := 0
+
+
+func setup(server_: RefCounted, game_: Node, found: Array) -> void:
+	server = server_
+	game = game_
+	for p: Dictionary in found:
+		props.append({"kind": p["kind"], "pos": p["xform"].origin, "yaw": p["xform"].basis.get_euler().y, "ready_at": 0, "run": {}})
+
+
+func is_dark() -> bool:
+	return Time.get_ticks_msec() < dark_until
+
+
+## True if a cloud hangs between two points (robots cannot see through one either).
+func smoke_between(a: Vector3, b: Vector3) -> bool:
+	var now := Time.get_ticks_msec()
+	for s: Dictionary in smokes:
+		if now < int(s["until"]):
+			var along := clampf((s["pos"] - a).dot(b - a) / maxf(0.001, (b - a).length_squared()), 0.0, 1.0)
+			if (a + (b - a) * along).distance_to(s["pos"]) < SMOKE_RADIUS * 0.8:
+				return true
+	return false
+
+
+func request_use(id: int, idx: int, facing: Vector3) -> void:
+	if idx < 0 or idx >= props.size() or not server.last.has(id) or not server.state(id)["alive"]:
+		return
+	var p: Dictionary = props[idx]
+	var now := Time.get_ticks_msec()
+	var at: Vector3 = server.last[id]["pos"]
+	if now < int(p["ready_at"]) or Vector2(at.x - p["pos"].x, at.z - p["pos"].z).length() > USE_RANGE + 0.6 or not p["run"].is_empty():
+		return
+	p["ready_at"] = now + int(float(KINDS[p["kind"]][1]) * 1000.0)
+	_log(id, p["kind"])
+	match p["kind"]:
+		&"extinguisher":
+			_smoke(idx, p["pos"] + Vector3.BACK.rotated(Vector3.UP, p["yaw"]) * 1.6 + Vector3(0, 1.0, 0))
+		&"forklift":
+			var ahead := Vector3.BACK.rotated(Vector3.UP, p["yaw"])
+			var reach := _clear_run(p["pos"], ahead, 15.0, 2.2)
+			if reach < 1.5:
+				p["ready_at"] = now + 1500
+				return
+			var to: Vector3 = p["pos"] + ahead * reach
+			p["run"] = {"from": p["pos"], "to": to, "t0": now, "out": reach / 7.0, "wait": 0.7, "back": reach / 3.5, "hit": [], "by": id, "returns": true}
+			game.broadcast(&"_ev_prop", [idx, &"drive", [p["pos"], to, p["run"]["out"], 0.7, p["run"]["back"]]])
+		&"jack":
+			var dir := Vector3(facing.x, 0, facing.z).normalized()
+			var reach := _clear_run(p["pos"], dir, 9.0, 1.0)
+			if reach < 0.4:
+				p["ready_at"] = now + 400
+				return
+			var to: Vector3 = p["pos"] + dir * reach
+			p["run"] = {"from": p["pos"], "to": to, "t0": now, "out": 0.25 + reach / 9.0, "wait": 0.0, "back": 0.0, "hit": [id], "by": id, "returns": false}
+			game.broadcast(&"_ev_prop", [idx, &"roll", [p["pos"], to, p["run"]["out"]]])
+		&"desk":
+			game.broadcast(&"_ev_prop", [idx, &"cameras", [id, CAMERA_S]])
+		&"cabinet", &"crate":
+			var roll := randf()
+			var kind: StringName = &"health"
+			if p["kind"] == &"cabinet":
+				kind = &"health" if roll < 0.45 else (&"contacts" if roll < 0.8 else &"glasses")
+			elif roll > 0.5:
+				kind = [&"opiagun", &"tonometer", &"astigmatism"][randi() % 3]
+			var out: Vector3 = (at + (at - p["pos"]).normalized() * 0.2)
+			out.y = at.y + 0.1
+			server._add_pickup(kind, out, VisionState.GLASSES_LENS_HP, 0.0, -1)
+			server.state(id)["no_pickup_until"] = now + 600
+			game.broadcast(&"_ev_prop", [idx, &"open", [kind]])
+		&"breaker":
+			dark_until = now + int(DARK_S * 1000.0)
+			game.broadcast(&"_ev_prop", [idx, &"dark", [DARK_S, id]])
+		&"whiteboard", &"standby":
+			game.broadcast(&"_ev_prop", [idx, &"show", [randi() % 1000]])
+
+
+## A shot that lands on an extinguisher bursts it.
+func shot_at(point: Vector3) -> void:
+	var now := Time.get_ticks_msec()
+	for i in props.size():
+		var p: Dictionary = props[i]
+		if p["kind"] == &"extinguisher" and now >= int(p["ready_at"]) and point.distance_to(p["pos"] + Vector3(0, 0.9, 0)) < 0.75:
+			p["ready_at"] = now + int(float(KINDS[&"extinguisher"][1]) * 1000.0)
+			_smoke(i, p["pos"] + Vector3.BACK.rotated(Vector3.UP, p["yaw"]) * 1.6 + Vector3(0, 1.0, 0))
+
+
+func tick() -> void:
+	var now := Time.get_ticks_msec()
+	for i in props.size():
+		var p: Dictionary = props[i]
+		var run: Dictionary = p["run"]
+		if run.is_empty():
+			continue
+		var t := (now - int(run["t0"])) / 1000.0
+		var out: float = run["out"]
+		var going := t < out
+		var f := 1.0
+		if going:
+			f = t / out if run["returns"] else 1.0 - pow(1.0 - t / out, 2.0)
+		elif run["returns"]:
+			f = 1.0 - clampf((t - out - float(run["wait"])) / float(run["back"]), 0.0, 1.0)
+		p["pos"] = (run["from"] as Vector3).lerp(run["to"], f)
+		if going:
+			var dir: Vector3 = ((run["to"] as Vector3) - (run["from"] as Vector3)).normalized()
+			var heavy: bool = run["returns"]
+			var nose: Vector3 = p["pos"] + dir * (1.3 if heavy else 0.3)
+			for id: int in Net.players:
+				if run["hit"].has(id) or not server.last.has(id) or not server.state(id)["alive"]:
+					continue
+				var gap: Vector3 = server.last[id]["pos"] - nose
+				if Vector2(gap.x, gap.z).length() < (1.25 if heavy else 0.85) and absf(gap.y) < 1.6:
+					run["hit"].append(id)
+					var shove := (dir + Vector3.UP * 0.5).normalized() * (10.0 if heavy else 5.0)
+					if id < 0:
+						if game.bots != null:
+							game.bots.shove(id, shove)
+					else:
+						game.send_to(id, &"_ev_knock", [shove])
+					server.state(id)["safe_until"] = 0
+					server.damage(id, 9 if heavy else 3, run["by"], &"forklift" if heavy else &"pallet truck", [], &"", p["pos"])
+		if t >= out + (float(run["wait"]) + float(run["back"]) if run["returns"] else 0.0):
+			p["pos"] = run["from"] if run["returns"] else run["to"]
+			p["run"] = {}
+
+
+## What a late joiner needs: where the things that move have ended up.
+func sync_to(id: int) -> void:
+	for i in props.size():
+		if props[i]["kind"] == &"jack":
+			game.send_to(id, &"_ev_prop", [i, &"at", [props[i]["pos"]]])
+
+
+func _smoke(idx: int, at: Vector3) -> void:
+	smokes.append({"pos": at, "until": Time.get_ticks_msec() + int(SMOKE_S * 1000.0)})
+	if smokes.size() > 12:
+		smokes.pop_front()
+	game.broadcast(&"_ev_prop", [idx, &"smoke", [at, SMOKE_S]])
+
+
+## How far something can travel from `from` along `dir` before the level stops it.
+func _clear_run(from: Vector3, dir: Vector3, limit: float, nose: float) -> float:
+	var best := limit
+	for h: float in [0.35, 1.0]:
+		var a := from + Vector3(0, h, 0) + dir * nose
+		var hit: Dictionary = server.world_ray(a, a + dir * limit)
+		if not hit.is_empty():
+			best = minf(best, a.distance_to(hit["position"]) - 0.5)
+	return maxf(0.0, best)
+
+
+func _log(id: int, kind: StringName) -> void:
+	if server.tap.is_valid():
+		server.tap.call("use", {"who": id, "prop": str(kind)})
