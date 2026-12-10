@@ -1561,6 +1561,10 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 		_:
 			if level.has_method("prop_event"):       # things only one level has: it draws them itself
 				level.prop_event(idx, prop, action, args)
+			if hud != null and action == &"drop":
+				hud.show_notice("CRANE MAGNET COMING DOWN")
+			elif hud != null and action == &"crush":
+				hud.show_notice("COMPACTOR RUNNING — GET OUT OF THE BAY")
 
 
 @rpc("authority", "call_remote", "reliable")
