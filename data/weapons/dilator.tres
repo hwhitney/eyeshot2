@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"dilator"
+display_name = "THE DILATOR"
+slot = 1
+damage = 4
+interval_ms = 380
+magazine = 6
+reserve = 18
+reload_ms = 1700
+gun_range = 60.0
+fire_mode = &"bolts"
+bolt_speed = 62.0
+bolt_count = 1
+recoil_deg = 1.2
+conditions = Array[StringName]([&"dilation", &"dilation"])
+alt = &"flash"
+alt_cost = 2
+alt_interval_ms = 1100
+card_lines = PackedStringArray("4 dmg dart · inflicts DILATION, 2 s a dart", "darts fly fast and stick where they land", "right mouse: FLASH BULB, 2 darts · dazzles everyone looking at you", "a dilated eye takes the flash twice as long")

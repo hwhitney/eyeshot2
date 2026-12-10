@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"kerato"
+display_name = "KERATOCONUS"
+seconds_per_hit = 2.5
+cap_seconds = 7.5
+fixed = false
+magnitude = 1.0
+card_text = "KERATOCONUS — monocular polyopia: ghost copies and comet-tailed lights · +2.5s per hit to 7.5s"

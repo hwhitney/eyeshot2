@@ -15,6 +15,9 @@ const VIEWS := {
 	&"cannon": preload("res://src/weapons/views/cannon_view.gd"),
 	&"compliance": preload("res://src/weapons/views/rifle_view.gd"),
 	&"astigmatism": preload("res://src/weapons/views/astig_view.gd"),
+	&"dilator": preload("res://src/weapons/views/dilator_view.gd"),
+	&"macular": preload("res://src/weapons/views/macular_view.gd"),
+	&"kerato": preload("res://src/weapons/views/kerato_view.gd"),
 }
 
 const ELBOW := Vector3(0.40, -0.50, -0.26)

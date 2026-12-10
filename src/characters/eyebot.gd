@@ -25,6 +25,9 @@ const HELD := {
 	&"cannon": ["res://art/weapons/cannon/cannon.glb", 0.9],
 	&"compliance": ["res://art/weapons/compliance/compliance.glb", 0.85],
 	&"astigmatism": ["res://art/weapons/astigmatism/astigmatism.glb", 0.95],
+	&"dilator": ["res://art/weapons/dilator/dilator.glb", 0.95],
+	&"macular": ["res://art/weapons/macular/macular.glb", 0.85],
+	&"kerato": ["res://art/weapons/kerato/kerato.glb", 0.9],
 }
 const MARK_SHADER := "shader_type spatial;
 render_mode unshaded, blend_add, depth_test_disabled, depth_draw_never, shadows_disabled;

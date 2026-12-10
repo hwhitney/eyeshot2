@@ -10,6 +10,7 @@ uniform sampler2D screen_tex : hint_screen_texture, filter_linear_mipmap, repeat
 uniform float desaturate = 0.0;
 uniform float tunnel_amount = 0.0;
 uniform float tunnel_radius = 0.52;
+uniform float macula = 0.0;        // macular degeneration: the centre of the field fades and warps
 uniform float squint = 0.0;
 uniform float dilation = 0.0;
 uniform float cataract = 0.0;      // clouded lens: veiling haze, glare, yellow-brown cast
@@ -300,6 +301,25 @@ void fragment() {
 		vec3 fill = textureLod(screen_tex, uv + wander, 5.5).rgb * 0.5 + textureLod(screen_tex, uv - wander, 7.0).rgb * 0.5;
 		fill = mix(fill, vec3(dot(fill, vec3(0.2126, 0.7152, 0.0722))), 0.35) * 0.86;   // faded, low contrast
 		c = mix(c, fill, loss);
+	}
+
+	if (macula > 0.001) {
+		// Macular degeneration takes the centre of the field, the part you point
+		// at things, and leaves the edges. It is not a black dot: the middle is a
+		// dim, colourless smudge the brain half fills in, and straight lines near
+		// it bend (metamorphopsia), because the retina under them has buckled.
+		vec2 q = (uv - 0.5) * vec2(aspect, 1.0);
+		float d = length(q);
+		float R = mix(0.045, 0.21, macula);
+		float ragged = (vnoise(q * 13.0 + 3.1) - 0.5) * R * 0.7;
+		float warp_zone = (1.0 - smoothstep(R * 0.9, R * 2.6, d)) * macula;
+		vec2 bend = vec2(sin(q.y * 46.0 + vnoise(q * 6.0) * 5.0), sin(q.x * 41.0 + vnoise(q * 7.0 + 9.0) * 5.0)) * 0.011 * warp_zone;
+		vec3 bent = textureLod(screen_tex, uv + bend / vec2(aspect, 1.0), 1.0 + 2.0 * warp_zone).rgb;
+		c = mix(c, bent, smoothstep(0.0, 0.25, warp_zone));
+		float gone = (1.0 - smoothstep(R * 0.45, R, d + ragged)) * smoothstep(0.0, 0.12, macula);
+		vec3 fill = textureLod(screen_tex, uv + bend * 2.0, 6.0).rgb;
+		fill = mix(fill, vec3(dot(fill, vec3(0.2126, 0.7152, 0.0722))), 0.75) * 0.42;
+		c = mix(c, fill, gone * 0.96);
 	}
 
 	// The uncorrected eye sees a little less colour; the glasses restore it inside the lenses.

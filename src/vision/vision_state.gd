@@ -47,6 +47,8 @@ const DEFS: Array[ConditionDef] = [
 	preload("res://data/conditions/dazzle.tres"),
 	preload("res://data/conditions/afterimage.tres"),
 	preload("res://data/conditions/inspection.tres"),
+	preload("res://data/conditions/macular.tres"),
+	preload("res://data/conditions/kerato.tres"),
 ]
 
 const GLASSES_WINDOW := 0.30     ## half the height of the clear field through the glasses, fraction of screen height
@@ -138,6 +140,10 @@ func hit(id: StringName) -> void:
 		burns.append(Vector3(randf_range(0.36, 0.64), randf_range(0.36, 0.64), d.cap_seconds))
 		while burns.size() > int(d.magnitude):
 			burns.pop_front()
+	if id == &"dazzle" and time_left(&"dilation") > 0.0:
+		# A dilated pupil cannot close against a flash: it lasts twice as long.
+		timers[id] = d.cap_seconds * 2.0
+		return
 	if d.fixed:
 		timers[id] = d.cap_seconds
 	else:
@@ -282,6 +288,17 @@ func diplopia_amount() -> float:
 	return clampf(time_left(&"diplopia") / 0.7, 0.0, 1.0)
 
 
+## Macular degeneration: how much of the centre of the field is gone, 0..1.
+func macula_amount() -> float:
+	return clampf(time_left(&"macular") / def(&"macular").cap_seconds, 0.0, 1.0)
+
+
+## Keratoconus: how strong the ghosting is, 0..1. It comes on at once and eases off at the end.
+func kerato_amount() -> float:
+	var left := time_left(&"kerato")
+	return clampf(left / 0.8, 0.0, 1.0) * lerpf(0.6, 1.0, clampf(left / def(&"kerato").cap_seconds, 0.0, 1.0))
+
+
 func tunnel_amount() -> float:
 	return clampf(time_left(&"glaucoma") / 0.6, 0.0, 1.0)
 
@@ -347,6 +364,10 @@ func readout() -> PackedStringArray:
 		out.append("DIPLOPIA   %.1fs" % time_left(&"diplopia"))
 	if time_left(&"inspection") > 0.0:
 		out.append("UNDER INSPECTION   seen through walls   %.1fs" % time_left(&"inspection"))
+	if time_left(&"macular") > 0.0:
+		out.append("MACULAR DEGENERATION   central field −%d%%   %.1fs" % [roundi(macula_amount() * 100.0), time_left(&"macular")])
+	if time_left(&"kerato") > 0.0:
+		out.append("KERATOCONUS   ghosting   %.1fs" % time_left(&"kerato"))
 	if time_left(&"glaucoma") > 0.0:
 		out.append("GLAUCOMA   field %d%%   %.1fs" % [roundi(tunnel_radius() * 100.0), time_left(&"glaucoma")])
 	if time_left(&"cataract") > 0.0:

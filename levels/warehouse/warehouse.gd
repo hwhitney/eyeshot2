@@ -26,6 +26,13 @@ func _ready() -> void:
 	breaker.position = Vector3(HX - 0.12, 0.0, 3.0)
 	breaker.rotation.y = -PI / 2.0
 	$Props.add_child(breaker)
+	# Guns added since the layout was generated (tools/gen_warehouse.py).
+	for extra: Array in [["dilator_A", Vector3(10, 0, 14)], ["dilator_B", Vector3(-20, 0, -8)],
+			["macular_A", Vector3(-30, 0, -6)], ["kerato_A", Vector3(30, 0, 0)]]:
+		var spot := Marker3D.new()
+		spot.name = extra[0]
+		spot.position = extra[1]
+		$Pickups.add_child(spot)
 	if DisplayServer.get_name() == "headless":
 		return                       # a dedicated server or a test: collision and markers are all it needs
 	var mats := _materials()

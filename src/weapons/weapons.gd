@@ -9,6 +9,9 @@ const ALL: Array[WeaponDef] = [
 	preload("res://data/weapons/cannon.tres"),
 	preload("res://data/weapons/compliance.tres"),
 	preload("res://data/weapons/astigmatism.tres"),
+	preload("res://data/weapons/dilator.tres"),
+	preload("res://data/weapons/macular.tres"),
+	preload("res://data/weapons/kerato.tres"),
 ]
 ## Everyone spawns holding only this.
 const SPAWN_WEAPON := &"penlight"

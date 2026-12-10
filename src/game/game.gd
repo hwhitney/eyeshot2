@@ -599,7 +599,7 @@ func _update_alt(playing: bool) -> void:
 	var wants := (playing and Input.is_action_just_pressed(&"scope")) or (_auto_alt and alive)
 	if not wants or not alive or round_over or is_reloading() or local_player.squinting:
 		return
-	if def.alt != &"detonate" and def.alt != &"overdose" and def.alt != &"airblast" and def.alt != &"slug":
+	if not def.alt in [&"detonate", &"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick"]:
 		return
 	var now := Time.get_ticks_msec()
 	if def.alt != &"detonate":
@@ -611,7 +611,7 @@ func _update_alt(playing: bool) -> void:
 				_empty_warned_msec = now + 1500
 				hud.show_notice("NEEDS %d ROUNDS LOADED" % def.alt_cost)
 			return
-		w["mag"] = int(w["mag"]) - def.alt_cost      # predicted; _ev_ammo is the truth
+		w["mag"] = 0 if def.alt == &"lance" else int(w["mag"]) - def.alt_cost      # predicted; _ev_ammo is the truth
 		viewmodel.set_ammo(w["mag"], def.magazine)
 		local_player.kick(def.recoil_deg * 1.6)
 		_attack_ready_msec = now + def.alt_interval_ms
@@ -1075,6 +1075,23 @@ func _ev_inspect(victim: int, seconds: float) -> void:
 		_remotes[victim].body.mark(seconds)
 	if victim == multiplayer.get_unique_id():
 		hud.show_notice("SCHEDULED INSPECTION — YOU CAN BE SEEN THROUGH WALLS")
+
+
+## A flash bulb went off there.
+@rpc("authority", "call_remote", "unreliable")
+func _ev_flash(at: Vector3) -> void:
+	if Net.is_dedicated or DisplayServer.get_name() == "headless":
+		return
+	var bulb := OmniLight3D.new()
+	bulb.light_color = Color("f4f8ff")
+	bulb.light_energy = 40.0
+	bulb.omni_range = 16.0
+	add_child(bulb)
+	bulb.global_position = at
+	var t := bulb.create_tween()
+	t.tween_property(bulb, "light_energy", 0.0, 0.28).set_ease(Tween.EASE_OUT)
+	t.tween_callback(bulb.queue_free)
+	ShotFx.burst(self, at, Color("ffffff"), 14)
 
 
 ## The server shoved us (a blast).

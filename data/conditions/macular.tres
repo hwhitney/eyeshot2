@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"macular"
+display_name = "MACULAR DEGENERATION"
+seconds_per_hit = 0.45
+cap_seconds = 7.0
+fixed = false
+magnitude = 1.0
+card_text = "CENTRAL SCOTOMA — the middle of the field fades and warps · edges spared · +0.45s per hit to 7s"

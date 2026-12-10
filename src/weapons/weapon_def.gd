@@ -45,6 +45,9 @@ enum Slot { MELEE, SIDEARM, HEAVY }
 ##   &"airblast"  a puff that does no damage but throws everyone in the cone back; spends alt_cost
 ##   &"detonate"  bursts this player's rockets where they are
 ##   &"focus"     held: the bolts cross at cross_far_m instead of cross_m
+##   &"flash"     a flash bulb: everyone in front who is looking at the shooter is dazzled; spends alt_cost
+##   &"lance"     a beam weapon's whole remaining charge in one exact shot; needs at least alt_cost
+##   &"kick"      a blank: throws the shooter back along the barrel and everyone in the cone away; spends alt_cost
 @export var alt: StringName = &""
 ## Rounds the right-mouse action spends, and the pause after it.
 @export var alt_cost: int = 0

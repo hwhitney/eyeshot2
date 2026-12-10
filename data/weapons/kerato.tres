@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"kerato"
+display_name = "KERATO-CONE"
+slot = 2
+damage = 7
+interval_ms = 850
+magazine = 2
+reserve = 8
+reload_ms = 1900
+gun_range = 6.5
+fire_mode = &"cone"
+cone_deg = 19.0
+recoil_deg = 4.0
+conditions = Array[StringName]([&"kerato"])
+alt = &"kick"
+alt_cost = 1
+alt_interval_ms = 700
+card_lines = PackedStringArray("7 dmg · everyone in a wide 6.5 m cone", "inflicts KERATOCONUS: ghost copies, streaked lights", "right mouse: KICK, a blank that throws you back and them away", "2 shells · point it down and jump")

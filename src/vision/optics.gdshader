@@ -26,6 +26,8 @@ uniform float sigma_cyl = 0.0;
 uniform float cyl_axis = 0.0;
 uniform vec2 diplopia_px = vec2(0.0);
 uniform float diplopia_mix = 0.0;
+uniform float kerato = 0.0;        // keratoconus: several faint offset copies of everything, lights drawn into tails
+uniform float kerato_px = 1.0;     // screen pixels per 720p pixel
 
 const int TAPS = 32;
 const float GOLDEN_ANGLE = 2.39996323;
@@ -127,6 +129,31 @@ void fragment() {
 	if (diplopia_mix > 0.001) {
 		vec3 ghost = blur(uv + diplopia_px * px, px, s_major, s_minor, axis, err);
 		c = mix(c, ghost, 0.5 * diplopia_mix);
+	}
+
+	if (kerato > 0.001) {
+		// A cone-shaped cornea focuses through several zones at once, so one eye
+		// sees several copies (monocular polyopia), and each bright point trails a
+		// comet tail (coma), mostly downward. Unlike astigmatism it is irregular:
+		// no single axis, so no squint or tilt tidies it.
+		vec3 acc = c;
+		float total = 1.0;
+		for (int i = 1; i <= 9; i++) {
+			float t = float(i) / 9.0;
+			// the tail: down and a little out, bending as it goes
+			vec2 off = vec2(0.22 * t + 0.10 * sin(t * 5.0), 1.0 * t) * 30.0 * kerato * kerato_px;
+			vec3 s = textureLod(screen_tex, uv + off * px, 0.5 + 1.5 * t).rgb;
+			float bright = dot(s, vec3(0.2126, 0.7152, 0.0722));
+			float w = (0.10 + 1.3 * smoothstep(0.55, 1.2, bright)) * (1.0 - 0.75 * t);
+			acc += s * w;
+			total += w;
+		}
+		// two stray ghosts off to the sides, at odd angles
+		vec3 g1 = textureLod(screen_tex, uv + vec2(-17.0, -6.0) * kerato * kerato_px * px, 1.0).rgb;
+		vec3 g2 = textureLod(screen_tex, uv + vec2(11.0, -13.0) * kerato * kerato_px * px, 1.0).rgb;
+		acc += g1 * 0.34 + g2 * 0.24;
+		total += 0.58;
+		c = mix(c, acc / total, min(1.0, kerato * 1.2));
 	}
 
 	COLOR = vec4(c, 1.0);

@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"macular"
+display_name = "MACULAR DEGENERATOR"
+slot = 2
+damage = 1
+interval_ms = 100
+magazine = 40
+reserve = 0
+gun_range = 45.0
+fire_mode = &"hitscan"
+spread_deg = 0.35
+recoil_deg = 0.12
+recharge_ms = 350
+conditions = Array[StringName]([&"macular"])
+alt = &"lance"
+alt_cost = 12
+alt_interval_ms = 1200
+card_lines = PackedStringArray("beam · 1 dmg, 10 a second · inflicts MACULAR DEGENERATION", "the centre of their sight smudges out; the edges stay", "the cell refills itself: 40 charges", "right mouse: LANCE, the whole cell in one shot (12 or more)")

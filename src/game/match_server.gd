@@ -46,6 +46,7 @@ const LEG_SPHERES: Array[float] = [0.16, 0.42, 0.72]
 const LEG_RADIUS := 0.19
 const MULT_LEGS := 0.7
 const MULT_EYESHOT := 2.0
+const FLASH_REACH := 11.0
 const VIEW_STAND := 1.78
 const VIEW_CROUCH := 1.12
 const FLAG_LOW := 3                  ## crouch | slide bits of the movement flags
@@ -496,7 +497,7 @@ func request_alt(id: int, aim: Vector3) -> void:
 			if r["shooter"] == id:
 				_explode(r, r["pos"])
 		return
-	if (def.alt != &"overdose" and def.alt != &"airblast" and def.alt != &"slug") or now < int(s["next_attack"]):
+	if not def.alt in [&"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick"] or now < int(s["next_attack"]):
 		return
 	var w: Dictionary = s["weapons"][s["held"]]
 	if int(w["mag"]) < def.alt_cost:
@@ -509,9 +510,29 @@ func request_alt(id: int, aim: Vector3) -> void:
 		aim = known
 	aim = aim.normalized()
 	s["next_attack"] = now + int(def.alt_interval_ms * 0.9)
-	w["mag"] = int(w["mag"]) - def.alt_cost
+	var charge := int(w["mag"])
+	w["mag"] = 0 if def.alt == &"lance" else charge - def.alt_cost
 	s["safe_until"] = 0
-	if def.alt == &"overdose":
+	_tap("alt", {"who": id, "weapon": def.id, "kind": str(def.alt)})
+	if def.alt == &"lance":
+		# The whole cell at once: a third of it in damage, and the smudge to match.
+		var shot: WeaponDef = def.duplicate()
+		shot.damage = maxi(2, charge / 3)
+		shot.conditions = []
+		for i in maxi(2, charge / 4):
+			shot.conditions.append(def.conditions[0])
+		_hitscan(id, shot, origin, aim, 0.0, true, false)
+	elif def.alt == &"flash":
+		_flash(id, def, origin, aim)
+	elif def.alt == &"kick":
+		_airblast(id, def, origin, aim)
+		var back := -aim * 11.5 + Vector3.UP * 2.5
+		if id < 0:
+			if game.bots != null:
+				game.bots.shove(id, back)
+		else:
+			game.send_to(id, &"_ev_knock", [back])
+	elif def.alt == &"overdose":
 		_hitscan(id, def, origin, aim, 0.0, true, true)
 	elif def.alt == &"slug":
 		_tap("attack", {"who": id, "weapon": def.id, "pos": origin, "alt": true})
@@ -546,6 +567,26 @@ func _airblast(shooter: int, def: WeaponDef, origin: Vector3, aim: Vector3) -> v
 				game.bots.shove(id, push)
 		else:
 			game.send_to(id, &"_ev_knock", [push])
+
+
+## A flash bulb. Anyone in front, within reach and with a clear line, who is
+## looking the shooter's way gets the flash in the eyes; looking away is the defence.
+func _flash(shooter: int, def: WeaponDef, origin: Vector3, aim: Vector3) -> void:
+	game.broadcast(&"_ev_flash", [origin + aim * 0.6])
+	for id: int in Net.players.keys():
+		if id == shooter or not last.has(id) or not state(id)["alive"]:
+			continue
+		var v: Dictionary = last[id]
+		var drop := CROUCH_DROP if (int(v["flags"]) & FLAG_LOW) != 0 else 0.0
+		var eye: Vector3 = v["pos"] + Vector3(0, EYE_CENTRE - drop, 0)
+		var to := eye - origin
+		var d := to.length()
+		if d > FLASH_REACH or d < 0.01 or aim.angle_to(to) > deg_to_rad(40.0) or not world_ray(origin, eye).is_empty():
+			continue
+		var facing := Vector3.FORWARD.rotated(Vector3.RIGHT, v["pitch"]).rotated(Vector3.UP, v["yaw"])
+		if facing.dot(-to / d) < 0.25:
+			continue
+		damage(id, 1, shooter, def.id, [&"dazzle", &"afterimage", &"dilation"], &"", origin)
 
 
 func _melee(attacker: int, def: WeaponDef, origin: Vector3, aim: Vector3) -> void:
