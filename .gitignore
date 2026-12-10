@@ -5,5 +5,7 @@ build/
 playtest/current/
 playtest/match1/
 playtest/dryrun/
+playtest/runs/
+playtest/bots1/
 docs/progress/
 override.cfg
