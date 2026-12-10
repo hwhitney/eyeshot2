@@ -24,7 +24,7 @@ func _ready() -> void:
 	# The main breaker, on the east wall: a usable thing, so the server needs it too.
 	var breaker := Node3D.new()
 	breaker.name = "Breaker0"
-	breaker.position = Vector3(HX - 0.12, 0.0, 3.0)
+	breaker.position = Vector3(HX - 0.12, 0.0, 15.5)      # a clear stretch of wall, by an extinguisher
 	breaker.rotation.y = -PI / 2.0
 	$Props.add_child(breaker)
 	# Guns added since the layout was generated (tools/gen_warehouse.py).
@@ -45,6 +45,7 @@ func _ready() -> void:
 	_build_signs()
 	_build_stencils()
 	_build_breaker(breaker)
+	_write_whiteboard()
 	# What goes dark when the breaker is thrown: every lamp, the daylight, the glass.
 	var stack: Array = [self]
 	while not stack.is_empty():
@@ -81,6 +82,31 @@ func _set_light_level(f: float) -> void:
 	_light_level = f
 	for d: Array in _dim:
 		d[0].set(d[1], lerpf(d[3], d[2], f))
+
+
+## What is written on the office whiteboard: three of the board's lines, in marker.
+func _write_whiteboard() -> void:
+	var board := $Props.get_node_or_null("Whiteboard")
+	if board == null:
+		return
+	var lines := Eggs.board_lines()
+	var inks := [Color("1c2f8f"), Color("a3221c"), Color("1d6b3a")]
+	for i in 3:
+		var note := Label3D.new()
+		note.text = lines[(i * 3 + 1) % lines.size()]
+		note.font_size = 44
+		note.pixel_size = 0.0021
+		note.modulate = inks[i]
+		note.outline_size = 0
+		note.shaded = false
+		note.double_sided = false
+		note.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		note.width = 760.0
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		board.add_child(note)
+		# the model's face looks down its own -Y (Blender), which is +Z here
+		note.position = Vector3(-0.05 + 0.04 * i, 1.78 - 0.27 * i, 0.04)
+		note.rotation.z = deg_to_rad([2.5, -1.5, 3.0][i])
 
 
 func _build_breaker(at: Node3D) -> void:
