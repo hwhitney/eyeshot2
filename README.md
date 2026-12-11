@@ -18,7 +18,8 @@ Playable on a LAN, covered by automated tests (`tests/`), not yet played by peop
   stations, eye drops, the kiosk exam, 14 conditions in `data/conditions`.
   Once a minute a 20/10 VISION prize appears mid-map.
 - **Modes**: SOLO or TEAMS (no friendly fire); one optional twist (LOW GRAVITY,
-  BARE EYES, ONE SHOT). Bots at three skill levels use guns, second tricks and props.
+  BARE EYES, ONE SHOT); the host can have the session move to the next level after
+  each round (`--rotate`). Bots at three skill levels use guns, second tricks and props.
 - **Looks and sound**: robot characters, 16 hats, sprays, loot capsules, ragdolls, kill
   cam. All sound is synthesised by `tools/gen_sounds.py` (no samples); nobody has
   listened to it yet.

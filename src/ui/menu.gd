@@ -54,6 +54,7 @@ const TIPS: Array[String] = [
 	"Right mouse is every gun's second trick. Read the card, bottom right.",
 	"E uses things: forklifts, extinguishers, the breaker, lockers, cranes, consoles.",
 	"A penlight from behind is a knock-out, whatever their health.",
+	"Hosting? Set AFTER EACH ROUND to NEXT LEVEL and the whole room tours all four.",
 	"Lights out widens your pupils. Wider pupils blur more.",
 	"T sprays your tag on the wall in front of you.",
 	"Contacts starve the cornea if you wear them too long. G takes them out.",
