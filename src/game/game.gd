@@ -1312,8 +1312,6 @@ func _dev_knock_out(me_dies: bool, with: StringName) -> void:
 
 ## Where a player's feet are as this client sees them, or INF if it cannot tell.
 func _seen_pos(id: int) -> Vector3:
-	if id == multiplayer.get_unique_id():
-		Sfx.play(&"respawn")
 	if id == multiplayer.get_unique_id() and local_player != null:
 		return local_player.global_position
 	if _remotes.has(id):
@@ -1663,6 +1661,8 @@ func _ev_respawn(id: int, pos: Vector3, yaw: float) -> void:
 	if _remotes.has(id):
 		_remotes[id].snap_to(pos, yaw)
 		_remotes[id].alive = true
+	if id == multiplayer.get_unique_id():
+		Sfx.play(&"respawn")
 	if id == multiplayer.get_unique_id() and local_player != null:
 		alive = true
 		hp = MAX_HP
