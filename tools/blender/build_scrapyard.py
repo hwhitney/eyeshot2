@@ -76,7 +76,7 @@ def scrap(part, rng, x0, x1, y0, y1, top, count, round_plan=False):
     for _ in range(max(10, count // 5)):                               # the mound under it all
         x, y, z = spot(0.55)
         r = rng.uniform(0.8, 1.2)
-        part.sphere(r, "dirt", center=(x, y, max(0.0, z * 0.72 - r * 0.5)), scale=(1.25, 1.25, 0.75), steps=10)
+        part.sphere(r, "dirt", center=(x, y, max(0.0, z * 0.72 - r * 0.5)), scale=(1.25, 1.25, 0.75), steps=6)
     sheet = ("tin", "tin_b", "tin_c", "rust", "rust", "junk_a", "junk_c")
     casing = ("junk_b", "rust", "junk_a", "steel", "junk_c", "steel_dark")
     for _ in range(count):
@@ -102,7 +102,7 @@ def scrap(part, rng, x0, x1, y0, y1, top, count, round_plan=False):
             part.beam((x - dx * half, y - dy * half, z + 0.05), (x + dx * half, y + dy * half, z + rng.uniform(0.3, 1.3)), w, w,
                       rng.choice(("rust", "steel", "steel_dark")), chamfer=0.3)
         elif kind < 0.94:                                               # a tyre
-            part.torus(0.33, 0.14, "tyre", center=(x, y, z + 0.2), steps=9)
+            part.torus(0.33, 0.14, "tyre", center=(x, y, z + 0.2), steps=6)
             part.tilt(mark, rng.choice(("X", "Y")), rng.uniform(-70, 70), (x, y, z + 0.2))
         else:                                                           # a kiosk that did not make the row
             w, d, t = rng.uniform(0.5, 0.66), rng.uniform(0.35, 0.48), rng.uniform(1.3, 1.9)
@@ -294,20 +294,20 @@ for y in (-1.5, 1.5):
     m.beam((-HALF, y, TOP + 0.012), (HALF, y, TOP + 0.012), 0.55, 0.03, "tyre", up=UP, chamfer=0.45)
 for sy in (-1, 1):                                                  # scrap banked up against both flanks
     y0, y1 = (WID - 0.3, WID + 1.6) if sy > 0 else (-WID - 1.6, -WID + 0.3)
-    scrap(m, rng, -HALF - RRUN * 0.85, HALF + RRUN * 0.85, y0, y1, 1.9, 170)
+    scrap(m, rng, -HALF - RRUN * 0.85, HALF + RRUN * 0.85, y0, y1, 1.9, 105)
 m.build()
 out("ridge")
 
 # ============================================================== berm and heap
 kit.reset()
 b = Part("Berm", (0, 0, 0))
-scrap(b, random.Random(21), -2.4, 2.4, -4.7, 4.7, 3.2, 420)
+scrap(b, random.Random(21), -2.4, 2.4, -4.7, 4.7, 3.2, 250)
 b.build()
 out("berm")
 
 kit.reset()
 hp = Part("Heap", (0, 0, 0))
-scrap(hp, random.Random(33), -3.5, 3.5, -3.5, 3.5, 3.6, 460, round_plan=True)
+scrap(hp, random.Random(33), -3.5, 3.5, -3.5, 3.5, 3.6, 270, round_plan=True)
 hp.build()
 out("heap")
 
