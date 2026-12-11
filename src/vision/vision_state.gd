@@ -255,6 +255,8 @@ func rx_text() -> String:
 
 ## The same thing in plain words.
 func rx_plain() -> String:
+	if absf(rx_sphere) < 0.125:
+		return "no prescription: sharp near and far" if absf(rx_cyl) < 0.125 else "astigmatism only: lines smear along one direction"
 	if rx_sphere < 0.0:
 		return "short-sighted: sharp out to %.0f cm, blurred beyond" % (100.0 / -rx_sphere)
 	return "long-sighted: soft at distance, worse up close"

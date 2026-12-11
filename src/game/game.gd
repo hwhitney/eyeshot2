@@ -135,6 +135,9 @@ var _death_cam: Camera3D
 var _death_doll: Node3D
 var _death_killer := 0
 var _death_clock := 0.0
+## Round over and the camera is on whoever came top (the HUD moves the board aside for them).
+var watching_winner := false
+var _winner_dir := Vector3.ZERO
 var _death_side := 0.0
 var _was_corrected := false
 ## Seconds of 20/10 vision left (the prize pickup).
@@ -209,6 +212,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	Sfx.ambience("")
+	Prefs.flush_career()
 	if Net.roster_changed.is_connected(_sync_remotes):
 		Net.roster_changed.disconnect(_sync_remotes)      # a match that has been replaced must not hear the next one's roster
 	if Prefs.changed.is_connected(_apply_prefs):
@@ -236,6 +240,8 @@ func _spawn_local() -> void:
 	hud.game = self
 	add_child(hud)
 	local_player.notice.connect(hud.show_notice)
+	if multiplayer.is_server():
+		_announce_level()        # a joined player gets theirs with the round clock
 	hud.resume_pressed.connect(set_paused.bind(false))
 	hud.leave_pressed.connect(func() -> void: leave_requested.emit())
 
@@ -917,6 +923,7 @@ func _ev_lens(power: float, exact: bool) -> void:
 func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
 	round_left = seconds
 	round_over = phase == 1
+	watching_winner = false
 	if phase == 0:
 		_streaks.clear()
 		_first_called = false
@@ -924,6 +931,8 @@ func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
 		Sfx.play(&"round_end")
 		stats["rounds_ended"] += 1
 		results = data
+		_tally_round(data.get("scores", {}))
+		_watch_winner(data.get("scores", {}))
 		var total := 0
 		for id: int in data.get("scores", {}):
 			total += int(data["scores"][id]["kills"])
@@ -933,10 +942,74 @@ func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
 		results = {}
 		if vision != null:
 			vision.clear()
+		_announce_level()
+		if alive and local_player != null and _death_cam != null and _death_cam.current:
+			_end_death_cam()             # back from watching the winner
+			viewmodel.visible = true
 	if local_player != null:
 		local_player.frozen = round_over or not alive
 		exam = {}
 		clinic_station = -1
+
+
+## A finished round goes on the service record: played, and won if nobody (or no side) did better.
+func _tally_round(final: Dictionary) -> void:
+	var me := multiplayer.get_unique_id()
+	if not final.has(me):
+		return
+	Prefs.tally("rounds")
+	var mine := int(final[me]["kills"])
+	var won := mine > 0
+	if Net.teams_on():
+		var sides := [0, 0]
+		for id: int in final:
+			sides[clampi(int(final[id].get("team", 0)), 0, 1)] += int(final[id]["kills"])
+		var side := clampi(int(final[me].get("team", 0)), 0, 1)
+		won = sides[side] > sides[1 - side]
+	else:
+		for id: int in final:
+			if id != me and int(final[id]["kills"]) > mine:
+				won = false
+	if won:
+		Prefs.tally("wins")
+	Prefs.flush_career()
+
+
+## The round is over: while the board is up, the camera goes to whoever came top
+## (the same camera that watches whoever knocked us out).
+func _watch_winner(final: Dictionary) -> void:
+	var me := multiplayer.get_unique_id()
+	if local_player == null:
+		return
+	var order: Array = final.keys()
+	order.sort_custom(func(x: int, y: int) -> bool: return int(final[x]["kills"]) > int(final[y]["kills"]))
+	if order.is_empty() or order[0] == me:
+		return
+	# The best of them still on their feet (the winner may have gone down at the bell).
+	var top := 0
+	for id: int in order:
+		if id != me and int(final[id]["kills"]) > 0 and _remotes.has(id) and _remotes[id].alive:
+			top = id
+			break
+	if top == 0:
+		return
+	if _death_cam == null or not _death_cam.current:
+		_start_death_cam(null, top)
+		if _death_cam == null or not _death_cam.current:
+			return                       # no camera in a headless run
+		viewmodel.visible = false
+	_death_killer = top
+	_death_clock = maxf(_death_clock, KILLCAM_AFTER_S + 0.01)
+	watching_winner = true
+	_winner_dir = Vector3.ZERO
+
+
+## The level's name across the screen as a round opens there.
+func _announce_level() -> void:
+	if hud == null or not Net.LEVEL_TITLES.has(Net.level_id()):
+		return
+	var twist := str(Net.TWISTS[Net.twist()][0]) if Net.twist() != "none" else ""
+	hud.show_banner(Net.LEVEL_TITLES[Net.level_id()] + ("  ·  " + twist if twist != "" else ""))
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1015,6 +1088,7 @@ func _ev_exam(outcome: int, station: int, line: int, idx: int, text: String) -> 
 	match outcome:
 		1:
 			stats["exams_passed"] += 1
+			Prefs.tally("exams")
 			kiosk.show_message(Eggs.exam_text(true), Color("5eff8f"))
 			Sfx.play(&"exam_pass")
 			hud.show_notice("20/20 — ARMOR GRANTED")
@@ -1261,11 +1335,17 @@ func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringNam
 		return
 	if attacker == me:
 		stats["kills"] += 1
+		Prefs.tally("kills")
+		if tag == &"eyeshot":
+			Prefs.tally("eyeshots")
+		elif tag == &"backstab":
+			Prefs.tally("backstabs")
 		_count_toward_loot(_seen_pos(victim))
 		if tag == &"eyeshot":
 			hud.show_banner("EYE-SHOT KILL")
 	if victim == me:
 		stats["deaths"] += 1
+		Prefs.tally("deaths")
 		alive = false
 		hp = 0
 		armor = 0
@@ -1473,9 +1553,38 @@ func _update_death_cam(delta: float) -> void:
 		var room2 := 1.0 if hit2.is_empty() else maxf(0.15, head.distance_to(hit2["position"]) / off.length() - 0.1)
 		want = head + off * room2
 		look_to = head + Vector3(0, 0.75, 0)      # they sit low in the frame, clear of the text
+		if watching_winner:
+			# Stand back where there is most room, in front of them if we can; choose once so the view holds still.
+			var chest := killer + Vector3(0, 1.2, 0)
+			if _winner_dir == Vector3.ZERO:
+				var front: Vector3 = -_remotes[_death_killer].global_transform.basis.z
+				var best_score := -INF
+				for step: int in 12:
+					var dir := Vector3(0, 0.22, 1.0).normalized().rotated(Vector3.UP, TAU * step / 12.0) * 4.0
+					var qd := PhysicsRayQueryParameters3D.create(chest, chest + dir)
+					qd.collision_mask = 1
+					var hd := space.intersect_ray(qd)
+					var room_d := 1.0 if hd.is_empty() else chest.distance_to(hd["position"]) / dir.length() - 0.1
+					var fit := room_d + 0.25 * dir.normalized().dot(front)
+					if fit > best_score:
+						best_score = fit
+						_winner_dir = dir
+			var qw := PhysicsRayQueryParameters3D.create(chest, chest + _winner_dir)
+			qw.collision_mask = 1
+			var hw := space.intersect_ray(qw)
+			want = chest + _winner_dir * (1.0 if hw.is_empty() else maxf(0.3, chest.distance_to(hw["position"]) / _winner_dir.length() - 0.1))
+			look_to = killer + Vector3(0, 1.05, 0)
+	elif watching_winner:
+		watching_winner = false                    # they left, or were knocked out after the bell
+		if alive:
+			_end_death_cam()                       # back to our own eyes
+			viewmodel.visible = true
+			return
 	var k := 1.0 - exp(-5.0 * delta)
 	_death_cam.global_position = _death_cam.global_position.lerp(want, k)
 	var aim := _death_cam.global_transform.looking_at(look_to, Vector3.UP)
+	if watching_winner:
+		aim.basis = aim.basis.rotated(Vector3.UP, deg_to_rad(27.0))      # turned aside: they stand in the right half, the board takes the left
 	_death_cam.global_transform.basis = _death_cam.global_transform.basis.slerp(aim.basis, k)
 
 
@@ -1702,9 +1811,10 @@ func _ev_respawn(id: int, pos: Vector3, yaw: float) -> void:
 		hp = MAX_HP
 		local_player.frozen = round_over
 		local_player.place(pos, yaw)
-		viewmodel.visible = true
 		hud.hide_death()
-		_end_death_cam()
+		if not round_over:               # between rounds the camera stays on the winner
+			viewmodel.visible = true
+			_end_death_cam()
 
 
 # ---- debug / test hooks -------------------------------------------------------------

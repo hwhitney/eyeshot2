@@ -510,6 +510,12 @@ func _process(delta: float) -> void:
 	var show_board: bool = game.round_over or Input.is_action_pressed(&"scoreboard")
 	_board_box.visible = show_board
 	if show_board:
+		# With the camera on the winner the board stands to the left, out of their way.
+		var free := _board_box.get_parent_control().size.x - _board_box.size.x
+		_board_box.position.x = 36.0 if game.watching_winner else free * 0.5
+	_death_box.modulate.a = 0.0 if game.round_over else 1.0      # the round is over: the board has the screen
+	_notice_box.modulate.a = _death_box.modulate.a
+	if show_board:
 		_board.text = _board_text()
 
 	_health.text = ("HP %d   ARMOR %d" % [game.hp, game.armor]) if game.armor > 0 else "HP %d" % game.hp

@@ -19,7 +19,10 @@ var hat := ""
 var spray := "wordmark"
 var owned: Array = []
 var loot_in := 3
-const SAVED: Array[String] = ["sensitivity", "fov", "brightness", "volume", "fullscreen", "easter_eggs", "hat", "spray", "owned", "loot_in"]
+## Service record: lifetime counts on this machine ("kills", "eyeshots", "rounds", "wins", ...). Shown in the locker.
+var career: Dictionary = {}
+var _career_dirty := false
+const SAVED: Array[String] = ["sensitivity", "fov", "brightness", "volume", "fullscreen", "easter_eggs", "hat", "spray", "owned", "loot_in", "career"]
 
 
 func _ready() -> void:
@@ -35,6 +38,9 @@ func _ready() -> void:
 		spray = str(cfg.get_value(SECTION, "spray", spray))
 		owned = Array(cfg.get_value(SECTION, "owned", owned))
 		loot_in = int(cfg.get_value(SECTION, "loot_in", loot_in))
+		var kept: Variant = cfg.get_value(SECTION, "career", {})
+		if kept is Dictionary:
+			career = kept
 	for starter: String in preload("res://src/cosmetics/cosmetics.gd").STARTERS:
 		if not owned.has(starter):
 			owned.append(starter)
@@ -51,6 +57,28 @@ func put(key: StringName, value: Variant) -> void:
 		cfg.set_value(SECTION, k, get(k))
 	cfg.save(PATH)
 	changed.emit()
+
+
+## Add to the service record. Nothing is counted in automated runs (headless, screenshots, probes).
+func tally(key: String, n: int = 1) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	for arg: String in OS.get_cmdline_user_args():
+		if arg.begins_with("--shot") or arg.begins_with("--probe") or arg.begins_with("--expect") or arg.begins_with("--auto"):
+			return
+	career[key] = int(career.get(key, 0)) + n
+	_career_dirty = true
+
+
+## Write the service record out if it changed (at the end of a round, and on leaving a match).
+func flush_career() -> void:
+	if not _career_dirty:
+		return
+	_career_dirty = false
+	var cfg := ConfigFile.new()
+	cfg.load(PATH)
+	cfg.set_value(SECTION, "career", career)
+	cfg.save(PATH)
 
 
 func _apply() -> void:

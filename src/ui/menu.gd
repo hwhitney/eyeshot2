@@ -42,6 +42,7 @@ var _page := "play"
 var _stage: SubViewport            # the hall behind the menu
 var _stage_cam: Camera3D
 var _hat_grid: GridContainer
+var _record: Label
 var _spray_grid: GridContainer
 var _spray_big: TextureRect
 var _locker_note: Label
@@ -297,6 +298,7 @@ func _build() -> void:
 	add_child(ver)
 	_show_page("play")
 	_next_tip()
+	_tip.visible = _page != "locker"
 
 
 func _page_play() -> Control:
@@ -498,6 +500,8 @@ func _page_locker() -> Control:
 	col.add_child(row)
 	_locker_note = _dim_label("")
 	col.add_child(_locker_note)
+	_record = _dim_label("")
+	col.add_child(_record)
 	_fill_locker()
 	return box
 
@@ -545,6 +549,13 @@ func _fill_locker() -> void:
 	for item: String in Cosmetics.all_items():
 		if Prefs.owned.has(item):
 			have += 1
+	var c := Prefs.career
+	if int(c.get("rounds", 0)) + int(c.get("kills", 0)) == 0:
+		_record.text = "SERVICE RECORD   nothing yet: play a round"
+	else:
+		_record.text = "SERVICE RECORD   %d knock-outs (%d eye-shots, %d from behind)  ·  knocked out %d times\n%d rounds played, %d won  ·  %d eye exams passed" % [
+			int(c.get("kills", 0)), int(c.get("eyeshots", 0)), int(c.get("backstabs", 0)), int(c.get("deaths", 0)),
+			int(c.get("rounds", 0)), int(c.get("wins", 0)), int(c.get("exams", 0))]
 	_locker_note.text = "Dim ones are still out there.   %d of %d collected   ·   next loot drop in %d knock-out%s" % [have, Cosmetics.all_items().size(),
 		maxi(1, Prefs.loot_in), "" if Prefs.loot_in == 1 else "s"]
 
@@ -673,6 +684,8 @@ func _show_page(which: String) -> void:
 		_pages[key].visible = key == which
 	for key: String in _tabs:
 		_style_tab(_tabs[key], key == which)
+	if _tip != null:
+		_tip.visible = which != "locker"      # the locker runs the full height of the screen
 	if which == "locker":
 		_fill_locker()
 
