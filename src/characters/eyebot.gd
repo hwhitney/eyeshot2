@@ -61,6 +61,7 @@ var look_pitch := 0.0              ## radians, + is up
 var crouch := 0.0                  ## 0..1
 var squint := 0.0                  ## 0..1
 var pupil_scale := 1.0             ## 2.4 when dilated
+var beating := false               ## nystagmus: the eyes drift aside and beat back
 var airborne := false
 ## The weapon in hand (a key of HELD), or &"" for empty hands.
 var weapon: StringName = &"": set = set_weapon
@@ -381,8 +382,9 @@ func _animate_eye(delta: float) -> void:
 	_head.rotation.x = look_pitch - _torso.rotation.x
 	_head.rotation.y = -_torso.rotation.y * 0.7 - _hips.rotation.y
 	_head.rotation.z = -_torso.rotation.z - _hips.rotation.z
+	var beat := VisionState.nystagmus_gaze(_clock) * 0.30 if beating else 0.0
 	for eye: Node3D in _eyes:
-		eye.rotation = Vector3(_saccade.y, _saccade.x, 0.0)
+		eye.rotation = Vector3(_saccade.y, _saccade.x + beat, 0.0)
 
 	# Blinks: quick shut, slightly slower open.
 	_next_blink -= delta

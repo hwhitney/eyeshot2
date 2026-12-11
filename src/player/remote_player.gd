@@ -9,6 +9,7 @@ const FLAG_SLIDE := 2
 const FLAG_SQUINT := 4
 const FLAG_AIR := 16
 const FLAG_DILATED := 32
+const FLAG_BEATING := 256
 
 var display_name := "":
 	set(value):
@@ -73,6 +74,7 @@ func apply_state(pos: Vector3, yaw: float, pitch: float, state_flags: int) -> vo
 		body.squint = 1.0 if (state_flags & FLAG_SQUINT) != 0 else 0.0
 		body.airborne = (state_flags & FLAG_AIR) != 0
 		body.pupil_scale = 2.4 if (state_flags & FLAG_DILATED) != 0 else 1.0
+		body.beating = (state_flags & FLAG_BEATING) != 0
 		body.move_speed = 0.0 if (state_flags & FLAG_SLIDE) != 0 else _speed
 
 

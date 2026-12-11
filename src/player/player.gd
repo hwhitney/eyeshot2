@@ -64,6 +64,8 @@ var frozen := false
 var speed_scale := 1.0
 ## Recoil: a transient camera kick that settles, and a brief FOV punch.
 var view_kick := 0.0
+## A blast nearby: the view shudders and settles (0..1). Set through jolt().
+var shudder := 0.0
 var fov_punch := 0.0
 var squinting := false
 var sprinting := false
@@ -260,8 +262,10 @@ func _update_view(delta: float) -> void:
 	# Through a scope the aim never quite sits still; crouching steadies it.
 	_sway_clock += delta
 	var drift := (scope if sway_on else 0.0) * (0.45 if crouching else 1.0)
-	camera.rotation.x = view_kick + sin(_sway_clock * 1.31 + 1.0) * 0.0042 * drift
-	camera.rotation.y = (sin(_sway_clock * 0.83) * 0.0058 + sin(_sway_clock * 2.3) * 0.0012) * drift
+	shudder = lerpf(shudder, 0.0, 1.0 - exp(-5.5 * delta))
+	camera.rotation.x = view_kick + sin(_sway_clock * 1.31 + 1.0) * 0.0042 * drift + sin(_sway_clock * 53.0) * 0.016 * shudder
+	camera.rotation.y = (sin(_sway_clock * 0.83) * 0.0058 + sin(_sway_clock * 2.3) * 0.0012) * drift + sin(_sway_clock * 41.0 + 1.7) * 0.013 * shudder
+	camera.rotation.z = sin(_sway_clock * 34.0 + 0.6) * 0.010 * shudder
 	camera.fov = lerpf(_fov + fov_punch, scope_fov, smoothstep(0.0, 1.0, scope))
 
 
@@ -274,6 +278,11 @@ func kick(degrees: float) -> void:
 	head.rotation.x = clampf(head.rotation.x + rad * 0.35, -1.5, 1.5)
 	view_kick += rad * 0.65
 	fov_punch = 1.6
+
+
+## Something heavy went off nearby. `amount` 0..1; the strongest one wins.
+func jolt(amount: float) -> void:
+	shudder = maxf(shudder, clampf(amount, 0.0, 1.0))
 
 
 func flags() -> int:

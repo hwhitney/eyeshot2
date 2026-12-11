@@ -124,7 +124,8 @@ func tick(delta: float) -> void:
 		if ride != Vector3.ZERO:
 			b["pos"] = NavigationServer3D.map_get_closest_point(_map, b["pos"] + ride * delta)
 		b["feet"] = _ground(b["pos"])
-		server.accept_state(b["id"], b["feet"], b["yaw"], b["pitch"], 64 if b.get("spin", false) else 0, true)
+		var flags := (64 if b.get("spin", false) else 0) | (256 if Time.get_ticks_msec() < int(server.state(b["id"]).get("beating_until", 0)) else 0)
+		server.accept_state(b["id"], b["feet"], b["yaw"], b["pitch"], flags, true)
 	_send_accum += delta
 	if _send_accum >= SEND_INTERVAL:
 		_send_accum = 0.0

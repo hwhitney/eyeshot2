@@ -44,6 +44,7 @@ const KILLCAM_AFTER_S := 1.25   ## the death camera stays on our body this long,
 const FLAG_DILATED := 32
 const FLAG_SPIN := 64
 const FLAG_SCOPE := 128
+const FLAG_BEATING := 256      ## nystagmus: the eyes are beating, and others can see it
 ## The robots that playtest observers steer, by name.
 const PLAYTEST_ROBOTS: Array[String] = ["IRIS", "RETINA", "CORNEA"]
 const SWITCH_MS := 250
@@ -389,7 +390,8 @@ func _physics_process(delta: float) -> void:
 		var yaw := local_player.rotation.y
 		var pitch: float = local_player.head.rotation.x
 		var state_flags: int = local_player.flags() | (FLAG_DILATED if vision.time_left(&"dilation") > 0.0 else 0) \
-			| (FLAG_SPIN if _spin > 0.0 else 0) | (FLAG_SCOPE if (_scope > 0.9 or _focus_held) else 0)
+			| (FLAG_SPIN if _spin > 0.0 else 0) | (FLAG_SCOPE if (_scope > 0.9 or _focus_held) else 0) \
+			| (FLAG_BEATING if vision.time_left(&"nystagmus") > 0.0 else 0)
 		if server != null:
 			server.accept_state(1, pos, yaw, pitch, state_flags, true)
 			_relay(1, pos, yaw, pitch, state_flags)
@@ -1234,6 +1236,8 @@ func _ev_boom(rid: int, at: Vector3, radius: float) -> void:
 		_rockets.erase(rid)
 	ShotFx.boom(self, at, radius)
 	Sfx.play(&"boom", at, 4.0)
+	if local_player != null and alive:
+		local_player.jolt(1.0 - local_player.global_position.distance_to(at) / (radius * 2.5 + 4.0))
 	if level.has_method("jolt"):
 		level.jolt(at, at, 3.0)
 

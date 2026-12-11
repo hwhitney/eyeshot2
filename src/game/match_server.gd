@@ -1046,6 +1046,8 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 		conditions = []       # 20/10 vision: nothing takes hold while it lasts
 	if not conditions.is_empty():
 		v["impaired_until"] = Time.get_ticks_msec() + 4000    # bots read this; see bots.gd
+		if conditions.has(&"nystagmus"):
+			v["beating_until"] = Time.get_ticks_msec() + 2500   # a robot's eyes show it (players report their own)
 	# Armor soaks external damage first. Self-inflicted harm (hypoxia) goes straight to health.
 	var soaked := mini(int(v["armor"]), amount) if attacker != 0 else 0
 	v["armor"] = int(v["armor"]) - soaked
