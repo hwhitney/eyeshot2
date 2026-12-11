@@ -29,6 +29,8 @@ var _host_btn: Button
 var _join_btn: Button
 var _level: OptionButton
 var _round: OptionButton
+var _level_shot: TextureRect
+var _level_blurb: Label
 var _pages: Dictionary = {}        # name -> Control
 var _tabs: Dictionary = {}         # name -> Button
 var _page := "play"
@@ -40,7 +42,7 @@ var _spray_big: TextureRect
 var _locker_note: Label
 var _tip: Label
 var _clock := 0.0
-const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD"}
+const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE"}
 const ROUNDS := [300, 600, 900]
 const TIPS: Array[String] = [
 	"You spawn with your own prescription. Find glasses or contacts that match it.",
@@ -284,21 +286,39 @@ func _build() -> void:
 func _page_play() -> Control:
 	var box := _panel()
 	var col: VBoxContainer = box.get_child(0)
-	col.add_child(_dim_label("OPERATOR ID"))
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	var who := VBoxContainer.new()
+	who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	who.add_child(_dim_label("OPERATOR ID"))
 	_name_edit = LineEdit.new()
 	_name_edit.placeholder_text = "Your name"
 	_name_edit.max_length = Net.NAME_MAX
 	_style_field(_name_edit)
-	col.add_child(_name_edit)
-
-	col.add_child(_dim_label("WHERE"))
+	who.add_child(_name_edit)
+	top.add_child(who)
+	var where := VBoxContainer.new()
+	where.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	where.add_child(_dim_label("WHERE"))
 	_level = OptionButton.new()
 	for id: String in LEVEL_NAMES:
 		if Net.LEVELS.has(id) and ResourceLoader.exists(Net.LEVELS[id]):
 			_level.add_item(LEVEL_NAMES[id])
 			_level.set_item_metadata(_level.item_count - 1, id)
 	_style_field(_level)
-	col.add_child(_level)
+	where.add_child(_level)
+	top.add_child(where)
+	col.add_child(top)
+	_level_shot = TextureRect.new()
+	_level_shot.custom_minimum_size = Vector2(0, 132)
+	_level_shot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_level_shot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_level_shot.clip_contents = true
+	col.add_child(_level_shot)
+	_level_blurb = _dim_label("")
+	col.add_child(_level_blurb)
+	_level.item_selected.connect(func(_i: int) -> void: _show_level())
+	_show_level()
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
@@ -338,8 +358,23 @@ func _page_play() -> Control:
 	_host_btn.pressed.connect(_on_host_pressed)
 	_style_button(_host_btn, true)
 	col.add_child(_host_btn)
-	col.add_child(_dim_label("Others on your network will see it under JOIN A GAME."))
 	return box
+
+
+const LEVEL_BLURBS := {
+	"warehouse": "Racks, a mezzanine, a forklift you can send down the aisle, and a breaker for the lights.",
+	"scrapyard": "Open ground under a turning crane magnet. A compactor makes a risky shortcut.",
+	"factory": "Two running belts that carry you, a welding arm, a paint booth and a freight lift.",
+}
+
+func _show_level() -> void:
+	if _level.item_count == 0:
+		return
+	var id: String = _level.get_item_metadata(_level.selected)
+	var path := "res://art/ui/levels/%s.png" % id
+	_level_shot.texture = load(path) if ResourceLoader.exists(path) else null
+	_level_blurb.text = LEVEL_BLURBS.get(id, "")
+	_level_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _page_join() -> Control:

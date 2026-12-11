@@ -36,7 +36,8 @@ func stations() -> Array[Dictionary]:
 ## Children of "Props" are matched by the start of their name.
 const PROP_KINDS := {"Forklift": &"forklift", "PalletJack": &"jack", "Extinguisher": &"extinguisher", "Desk": &"desk",
 	"Cabinet": &"cabinet", "Opened": &"crate", "Breaker": &"breaker", "Whiteboard": &"whiteboard", "Standby": &"standby",
-	"Crane": &"crane", "Compactor": &"compactor", "Gate": &"gate"}
+	"Crane": &"crane", "Compactor": &"compactor", "Gate": &"gate",
+	"LineSwitch": &"line", "Welder": &"welder", "Paint": &"paint", "Lift": &"lift"}
 
 func props() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
@@ -49,6 +50,18 @@ func props() -> Array[Dictionary]:
 				var solid := get_node_or_null("Solid/%sSolid" % child.name)
 				out.append({"kind": PROP_KINDS[prefix], "xform": (child as Node3D).global_transform, "node": child, "solid": solid})
 				break
+	return out
+
+
+## Named places the server needs but nobody uses with E (a belt, a lift shaft):
+## { name: Transform3D } from the children of "Places".
+func places() -> Dictionary:
+	var out := {}
+	var holder := get_node_or_null("Places")
+	if holder != null:
+		for child in holder.get_children():
+			if child is Node3D:
+				out[str(child.name)] = (child as Node3D).global_transform
 	return out
 
 

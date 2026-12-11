@@ -18,7 +18,31 @@ const KINDS := {
 	&"crane": ["DROP THE MAGNET\nit comes down wherever the crane has swung to", 9.0],
 	&"compactor": ["START THE COMPACTOR\ntwo seconds of warning, then the bay closes", 12.0],
 	&"gate": ["SLIDE THE GATE\nopens or shuts the way through the wall", 1.6],
+	&"line": ["REVERSE THE LINE\nboth belts run the other way and take everyone with them", 6.0],
+	&"welder": ["FIRE THE WELDING ARM\nit stabs down wherever it has swung to", 7.0],
+	&"paint": ["RUN THE PAINT BOOTH\nfills the booth with mist nobody sees through", 20.0],
+	&"lift": ["CALL THE LIFT\nit goes to the other floor: stay out from under it", 4.0],
 }
+## The factory's belts carry whoever stands on them. Where the kiosks riding a
+## belt are depends only on the time left in the round and on `line_base`, which
+## moves each time somebody reverses the line, so every machine agrees.
+const BELT_SPEED := 3.0
+const WELD_CYCLE_S := 10.0
+const WELD_SWEEP := 3.6
+const WELD_BELT := Vector3(0, 0, -5.4)       # from the welder's console to the middle of its sweep, in the console's own space
+const WELD_STAB := [0.45, 0.9, 0.6]          # seconds: coming down, held on the belt, going back up
+const PAINT_S := 10.0
+const LIFT_S := 3.0
+
+
+## How far along its sweep the welding arm has swung, in its console's own space.
+static func weld_offset(round_left: float) -> Vector3:
+	return Vector3(WELD_SWEEP * sin(TAU * fmod(maxf(round_left, 0.0), WELD_CYCLE_S) / WELD_CYCLE_S), 0, 0)
+
+
+## Metres a belt has travelled, for placing what rides it.
+static func belt_phase(dir: float, base: float, round_left: float) -> float:
+	return base - dir * BELT_SPEED * round_left
 ## The yard crane turns all match long. Where its magnet hangs depends only on
 ## the time left in the round, which the server and every player already agree on.
 const CRANE_TURN_S := 40.0
@@ -42,6 +66,11 @@ var game: Node
 var props: Array = []            # { kind, pos, yaw, ready_at, run }
 var smokes: Array = []           # { pos, until }
 var dark_until := 0
+var places: Dictionary = {}      # the level's named places (level.gd places()): name -> Transform3D
+var belts: Array = []            # { pos, fwd, half_len, half_wid }
+var line_dir := 1.0
+var line_base := 0.0
+var lift_up := false
 
 
 func setup(server_: RefCounted, game_: Node, found: Array) -> void:
@@ -49,6 +78,23 @@ func setup(server_: RefCounted, game_: Node, found: Array) -> void:
 	game = game_
 	for p: Dictionary in found:
 		props.append({"kind": p["kind"], "pos": p["xform"].origin, "yaw": p["xform"].basis.get_euler().y, "ready_at": 0, "run": {}})
+	if game != null and game.level != null and game.level.has_method("places"):
+		places = game.level.places()
+	for key: String in places:                   # "belt_<name>_<length x10>_<width x10>", running along its own -Z
+		if key.begins_with("belt_"):
+			var x: Transform3D = places[key]
+			belts.append({"pos": x.origin, "fwd": -x.basis.z.normalized(), "half_len": float(key.get_slice("_", 2)) * 0.05,
+				"half_wid": float(key.get_slice("_", 3)) * 0.05})
+
+
+## The velocity of the moving floor under a point, or zero.
+func carry(at: Vector3) -> Vector3:
+	for b: Dictionary in belts:
+		var rel: Vector3 = at - b["pos"]
+		var fwd: Vector3 = b["fwd"]
+		if absf(rel.y) < 0.7 and absf(rel.dot(fwd)) < float(b["half_len"]) and absf(rel.dot(fwd.cross(Vector3.UP))) < float(b["half_wid"]):
+			return fwd * BELT_SPEED * line_dir
+	return Vector3.ZERO
 
 
 func is_dark() -> bool:
@@ -128,6 +174,32 @@ func request_use(id: int, idx: int, facing: Vector3) -> void:
 				if props[j]["kind"] == &"compactor":
 					props[j]["ready_at"] = p["ready_at"]
 					game.broadcast(&"_ev_prop", [j, &"crush" if j == idx else &"busy", CRUSH])
+		&"line":
+			var left: float = (server.round_ends_msec - now) / 1000.0
+			line_base -= 2.0 * line_dir * BELT_SPEED * left          # so nothing on the belts jumps as they turn round
+			line_dir = -line_dir
+			game.broadcast(&"_ev_prop", [idx, &"line", [line_dir, line_base]])
+		&"welder":
+			p["run"] = {"weld": true, "t0": now, "hit": [], "by": id}
+			game.broadcast(&"_ev_prop", [idx, &"weld", WELD_STAB])
+		&"paint":
+			var booth: Transform3D = places.get("booth", Transform3D(Basis.IDENTITY, p["pos"]))
+			var clouds: Array = []
+			for side: float in [-2.6, 2.6]:
+				var at_cloud: Vector3 = booth.origin + booth.basis.x.normalized() * side + Vector3(0, 1.4, 0)
+				clouds.append(at_cloud)
+				smokes.append({"pos": at_cloud, "until": now + int(PAINT_S * 1000.0)})
+			game.broadcast(&"_ev_prop", [idx, &"mist", [clouds, PAINT_S, randi() % 4]])
+		&"lift":
+			for j in props.size():               # both call posts work the one lift
+				if props[j]["kind"] == &"lift" and not props[j]["run"].is_empty():
+					return
+			p["run"] = {"lift": true, "t0": now, "down": lift_up, "by": id}
+			lift_up = not lift_up
+			for j in props.size():
+				if props[j]["kind"] == &"lift":
+					props[j]["ready_at"] = p["ready_at"]
+			game.broadcast(&"_ev_prop", [idx, &"lift", [lift_up, LIFT_S]])
 		&"gate":
 			var open: bool = not p.get("open", false)
 			p["open"] = open
@@ -164,6 +236,29 @@ func tick() -> void:
 				var along := Vector3.UP.cross(under - mast).normalized()      # the way the magnet is moving
 				_hurt_near(under, 1.9, 2.6, 8, (along + Vector3.UP * 0.6).normalized() * 9.0, run, &"crane magnet")
 			elif t >= CRANE_DROP[0] + CRANE_DROP[1] + CRANE_DROP[2]:
+				p["run"] = {}
+			continue
+		if run.has("weld"):
+			if t >= WELD_STAB[0] and t < WELD_STAB[0] + WELD_STAB[1]:
+				var left: float = (server.round_ends_msec - now) / 1000.0
+				var under: Vector3 = p["pos"] + (WELD_BELT + weld_offset(left)).rotated(Vector3.UP, p["yaw"])
+				var next: Vector3 = p["pos"] + (WELD_BELT + weld_offset(left - 0.1)).rotated(Vector3.UP, p["yaw"])
+				_hurt_near(under, 1.5, 2.6, 12, ((next - under).normalized() + Vector3.UP * 0.7).normalized() * 8.0, run, &"welding arm")
+			elif t >= WELD_STAB[0] + WELD_STAB[1] + WELD_STAB[2]:
+				p["run"] = {}
+			continue
+		if run.has("lift"):
+			# Coming down: whoever is standing in the shaft when it is half way is under it.
+			if run["down"] and t >= LIFT_S * 0.5 and not run.has("landed"):
+				run["landed"] = true
+				var shaft: Vector3 = (places.get("lift", Transform3D(Basis.IDENTITY, p["pos"])) as Transform3D).origin
+				for id: int in Net.players:
+					if server.last.has(id) and server.state(id)["alive"]:
+						var gap: Vector3 = server.last[id]["pos"] - shaft
+						if absf(gap.x) < 1.45 and absf(gap.z) < 1.45 and gap.y < 1.0 and gap.y > -1.0:
+							server.state(id)["safe_until"] = 0
+							server.damage(id, 99, run["by"], &"freight lift", [], &"", shaft)
+			if t >= LIFT_S:
 				p["run"] = {}
 			continue
 		if run.has("crush"):
@@ -215,6 +310,11 @@ func sync_to(id: int) -> void:
 	for i in props.size():
 		if props[i]["kind"] == &"jack" or props[i]["kind"] == &"gate":
 			game.send_to(id, &"_ev_prop", [i, &"at", [props[i]["pos"]]])
+		elif props[i]["kind"] == &"line" and (line_dir != 1.0 or line_base != 0.0):
+			game.send_to(id, &"_ev_prop", [i, &"line", [line_dir, line_base]])
+		elif props[i]["kind"] == &"lift" and lift_up:
+			game.send_to(id, &"_ev_prop", [i, &"lift", [true, 0.05]])
+			break
 
 
 ## Hurts and throws everyone standing within `radius` of a point, once each per run.

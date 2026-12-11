@@ -23,7 +23,7 @@ static func puff_texture() -> Texture2D:
 
 
 ## A cloud of extinguisher powder: bursts out of the nozzle, hangs, thins away.
-static func smoke(host: Node3D, at: Vector3, seconds: float, radius: float) -> void:
+static func smoke(host: Node3D, at: Vector3, seconds: float, radius: float, tint := Color(0.86, 0.88, 0.91, 1.0)) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var cloud := GPUParticles3D.new()
@@ -69,7 +69,7 @@ static func smoke(host: Node3D, at: Vector3, seconds: float, radius: float) -> v
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.albedo_texture = puff_texture()
-	mat.albedo_color = Color(0.86, 0.88, 0.91, 1.0)
+	mat.albedo_color = tint
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	mat.vertex_color_use_as_albedo = true
 	mat.proximity_fade_enabled = true
