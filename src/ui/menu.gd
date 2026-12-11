@@ -583,7 +583,7 @@ func _page_settings() -> Control:
 ## Every gun, what its second trick is, and the real condition it gives you.
 func _page_guide() -> Control:
 	var box := _panel()
-	box.custom_minimum_size = Vector2(600, 0)
+	box.custom_minimum_size = Vector2(640, 0)
 	var col: VBoxContainer = box.get_child(0)
 	col.add_child(_dim_label("THE GUNS AND WHAT THEY DO TO AN EYE"))
 	var scroll := ScrollContainer.new()
@@ -618,8 +618,25 @@ func _page_guide() -> Control:
 					var l := _text(c.card_text, 12, C_CYAN, 0)
 					l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 					entry.add_child(l)
-		list.add_child(entry)
-	col.add_child(_dim_label("Glasses and contacts fix blur, not these. They wear off with time."))
+		# What it looks like from the inside: the same aisle, seen with the gun's condition.
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 14)
+		entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(entry)
+		for cond: StringName in seen:
+			var shot := "res://art/ui/conditions/%s.png" % cond
+			if ResourceLoader.exists(shot):
+				var pic := TextureRect.new()
+				pic.texture = load(shot)
+				pic.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				pic.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+				pic.custom_minimum_size = Vector2(160, 90)
+				pic.modulate = Color(1.5, 1.5, 1.5)
+				pic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+				row.add_child(pic)
+				break
+		list.add_child(row)
+	col.add_child(_dim_label("Each picture is the same aisle seen with that condition. They wear off with time."))
 	return box
 
 

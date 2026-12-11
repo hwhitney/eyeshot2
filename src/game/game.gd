@@ -1695,7 +1695,7 @@ func _apply_debug_args() -> void:
 	_clean = args.has("clean")          # beauty shots: no HUD, no arm
 	if _clean:
 		hud.visible = false
-		vision.corrected = true
+		vision.corrected = not args.has("own-eyes")      # --own-eyes: keep whatever the eyes and --vision say
 	_auto_exam = str(args.get("auto-exam", ""))
 	# Look-dev: --die=S knocks us out after S seconds (blamed on the nearest robot);
 	# --drop=S knocks out the nearest robot instead. --with=weapon picks the weapon.
