@@ -49,73 +49,18 @@ func _ready() -> void:
 		var mats := ToonKit.standard(Color("5736d9"))
 		mats["iris"] = ToonKit.make({"albedo": Color("d98a2b"), "iris_radius": 0.029, "pupil_size": 0.45, "gloss": 150.0, "glint_strength": 2.0})
 		ToonKit.dress(model, mats)
-	elif kind == &"eyedrops":
-		# A squeeze bottle with a dropper tip.
-		var squeeze := CylinderMesh.new()
-		squeeze.top_radius = 0.11
-		squeeze.bottom_radius = 0.14
-		squeeze.height = 0.30
-		_icon.add_child(_part(squeeze, ToonKit.make({"albedo": Color("f6f3ec"), "gloss": 50.0, "glint_strength": 0.8}), Vector3.ZERO))
-		var tip := CylinderMesh.new()
-		tip.top_radius = 0.015
-		tip.bottom_radius = 0.07
-		tip.height = 0.16
-		var tip_part := _part(tip, glow, Vector3.ZERO)
-		tip_part.position.y = 0.23
-		_icon.add_child(tip_part)
-	elif kind == &"health":
-		# A chunky pill bottle.
-		var bottle := CylinderMesh.new()
-		bottle.top_radius = 0.16
-		bottle.bottom_radius = 0.16
-		bottle.height = 0.34
-		_icon.add_child(_part(bottle, ToonKit.make({"albedo": color, "gloss": 50.0, "glint_strength": 0.8}), Vector3.ZERO))
-		var lid := CylinderMesh.new()
-		lid.top_radius = 0.17
-		lid.bottom_radius = 0.17
-		lid.height = 0.10
-		var lid_part := _part(lid, ToonKit.make({"albedo": Color("f6f3ec"), "gloss": 50.0, "glint_strength": 0.8}), Vector3.ZERO)
-		lid_part.position.y = 0.22
-		_icon.add_child(lid_part)
-	elif kind == &"glasses":
-		# A chunky gold pair of glasses: two rims with pale lenses and a bridge.
-		var gold := ToonKit.make({"albedo": color, "gloss": 60.0, "glint_strength": 1.5})
-		for x: float in [-0.25, 0.25]:
-			var ring := TorusMesh.new()
-			ring.inner_radius = 0.16
-			ring.outer_radius = 0.22
-			var rim := _part(ring, gold, Vector3(PI / 2.0, 0, 0))
-			rim.position.x = x
-			_icon.add_child(rim)
-			var lens := CylinderMesh.new()
-			lens.top_radius = 0.165
-			lens.bottom_radius = 0.165
-			lens.height = 0.025
-			var glass := _part(lens, ToonKit.make({"albedo": Color("cfeaff"), "gloss": 120.0, "glint_strength": 2.0}), Vector3(PI / 2.0, 0, 0))
-			glass.position.x = x
-			_icon.add_child(glass)
-		var bar := BoxMesh.new()
-		bar.size = Vector3(0.12, 0.04, 0.04)
-		var bridge := _part(bar, gold, Vector3.ZERO)
-		bridge.position.y = 0.04
-		_icon.add_child(bridge)
 	else:
-		# A contact-lens case: two round wells side by side.
-		for x: float in [-0.17, 0.17]:
-			var well := CylinderMesh.new()
-			well.top_radius = 0.15
-			well.bottom_radius = 0.17
-			well.height = 0.14
-			var m := _part(well, ToonKit.make({"albedo": Color("f6f3ec"), "gloss": 60.0, "glint_strength": 0.8}), Vector3(PI / 2.0, 0, 0))
-			m.position.x = x
-			_icon.add_child(m)
-			var cap := SphereMesh.new()
-			cap.radius = 0.12
-			cap.height = 0.12
-			cap.is_hemisphere = true
-			var c := _part(cap, glow, Vector3(PI / 2.0, 0, 0))
-			c.position = Vector3(x, 0, 0.07)
-			_icon.add_child(c)
+		# Modelled in tools/blender/build_pickups.py; the kit's material names are dressed here.
+		var model: Node3D = load("res://art/pickups/%s.glb" % kind).instantiate()
+		model.scale = Vector3.ONE * float({&"glasses": 0.95, &"contacts": 1.15, &"health": 1.25, &"eyedrops": 1.3}.get(kind, 1.0))
+		model.position.y = float({&"contacts": -0.22, &"glasses": 0.05}.get(kind, 0.0))
+		_icon.add_child(model)
+		var mats := ToonKit.standard(color)
+		mats["accent"] = ToonKit.make({"albedo": color.darkened(0.25), "gloss": 70.0, "glint_strength": 0.9, "rim_strength": 0.6})
+		mats["glow"] = glow
+		mats["rubber"] = ToonKit.make({"albedo": Color("e8b64a"), "gloss": 110.0, "glint_strength": 2.0, "rim_strength": 0.9, "mid_strength": 0.4})
+		mats["cloud"] = ToonKit.make({"albedo": Color("cfeaff"), "gloss": 160.0, "glint_strength": 2.4, "emission": Color("bfe4ff"), "emission_energy": 0.35})
+		ToonKit.dress(model, mats)
 
 	var label := Label3D.new()
 	label.text = weapon_def.display_name if weapon_def != null else LABELS.get(kind, str(kind).to_upper())
