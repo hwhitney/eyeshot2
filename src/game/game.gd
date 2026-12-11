@@ -1596,7 +1596,7 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 	_prop_ready[idx] = Time.get_ticks_msec() + int(float(PropServer.KINDS[prop["kind"]][1]) * 1000.0)
 	stats["props"] = int(stats.get("props", 0)) + 1
 	var noise: StringName = {&"smoke": &"hiss", &"dark": &"lights_out", &"drive": &"motor", &"roll": &"clunk", &"open": &"clunk",
-		&"cameras": &"exam_letter", &"show": &"ui_click", &"drop": &"alarm", &"crush": &"alarm", &"stab": &"alarm", &"busy": &""}.get(action, &"clunk" if action != &"at" else &"")
+		&"cameras": &"exam_letter", &"show": &"ui_click", &"drop": &"alarm", &"crush": &"alarm", &"stab": &"alarm", &"busy": &"", &"setdown": &"alarm", &"fog": &"hiss"}.get(action, &"clunk" if action != &"at" else &"")
 	if noise != &"" and prop.has("xform"):
 		Sfx.play(noise, (prop["xform"] as Transform3D).origin + Vector3(0, 1.0, 0), 3.0)
 	match action:
@@ -1647,6 +1647,10 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 				hud.show_notice("WELDING ARM COMING DOWN")
 			elif hud != null and action == &"mist":
 				hud.show_notice("PAINT BOOTH SPRAYING")
+			elif hud != null and action == &"setdown":
+				hud.show_notice("CONTAINER COMING DOWN — CLEAR THE LANE")
+			elif hud != null and action == &"fog":
+				hud.show_notice("REEFER OPEN — COLD FOG IN THE LANE")
 			elif hud != null and action == &"line":
 				hud.show_notice("THE LINE IS RUNNING %s" % ("FORWARDS" if float(args[0]) > 0.0 else "BACKWARDS"))
 			elif hud != null and action == &"lift" and float(args[1]) > 1.0:

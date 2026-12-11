@@ -46,7 +46,7 @@ var _spray_big: TextureRect
 var _locker_note: Label
 var _tip: Label
 var _clock := 0.0
-const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE"}
+const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE", "docks": "THE DOCKS"}
 const ROUNDS := [300, 600, 900]
 const TIPS: Array[String] = [
 	"You spawn with your own prescription. Find glasses or contacts that match it.",
@@ -400,6 +400,7 @@ const LEVEL_BLURBS := {
 	"warehouse": "Racks, a mezzanine, a forklift you can send down the aisle, and a breaker for the lights.",
 	"scrapyard": "Open ground under a turning crane magnet. A compactor makes a risky shortcut.",
 	"factory": "Two running belts that carry you, a welding arm, a paint booth and a freight lift.",
+	"docks": "A container quay at dusk: decks on the stacks, a gantry crane that sets its load down, a reefer full of fog.",
 }
 
 func _show_level() -> void:

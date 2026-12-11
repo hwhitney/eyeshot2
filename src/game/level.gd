@@ -37,7 +37,8 @@ func stations() -> Array[Dictionary]:
 const PROP_KINDS := {"Forklift": &"forklift", "PalletJack": &"jack", "Extinguisher": &"extinguisher", "Desk": &"desk",
 	"Cabinet": &"cabinet", "Opened": &"crate", "Breaker": &"breaker", "Whiteboard": &"whiteboard", "Standby": &"standby",
 	"Crane": &"crane", "Compactor": &"compactor", "Gate": &"gate",
-	"LineSwitch": &"line", "Welder": &"welder", "Paint": &"paint", "Lift": &"lift"}
+	"LineSwitch": &"line", "Welder": &"welder", "Paint": &"paint", "Lift": &"lift",
+	"Gantry": &"gantry", "Reefer": &"reefer"}
 
 func props() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []

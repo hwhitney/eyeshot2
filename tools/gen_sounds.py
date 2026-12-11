@@ -186,5 +186,8 @@ save("amb_scrapyard", loop(6.0, [([v * (0.55 + 0.45 * math.sin(2 * math.pi * i /
                                  (noise(L, low=2400, high=1200), 0.05), (hum(L, 48, 0.4, 1 / 3.0), 0.18)]), peak=0.5)
 save("amb_factory", loop(6.0, [(hum(L, 50, shape="saw"), 0.10), (hum(L, 100), 0.22), (noise(L, low=320), 0.8),
                                ([v * (1.0 if (i / RATE * 2.0) % 1.0 < 0.08 else 0.0) for i, v in enumerate(noise(L, low=1500, high=500))], 0.35)]), peak=0.5)
+# The quay: slow water against the wall, a far-off engine, wind in the stacks.
+save("amb_docks", loop(6.0, [([v * (0.35 + 0.65 * max(0.0, math.sin(2 * math.pi * i / RATE / 3.0)) ** 2) for i, v in enumerate(noise(L, low=700, high=120))], 0.8),
+                             (noise(L, low=300), 0.5), (hum(L, 55, 0.3, 1 / 2.0), 0.14), (hum(L, 82.5), 0.05)]), peak=0.5)
 save("ui_click", env(tone(0.03, 1100, 900, "triangle"), decay=6))
 save("ui_hover", env(tone(0.02, 1500, 1400), decay=6), peak=0.4)

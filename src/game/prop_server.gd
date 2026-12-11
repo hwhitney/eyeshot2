@@ -22,6 +22,8 @@ const KINDS := {
 	&"welder": ["FIRE THE WELDING ARM\nit stabs down wherever it has swung to", 7.0],
 	&"paint": ["RUN THE PAINT BOOTH\nfills the booth with mist nobody sees through", 20.0],
 	&"lift": ["CALL THE LIFT\nit goes to the other floor: stay out from under it", 4.0],
+	&"gantry": ["SET THE CONTAINER DOWN\nit lands wherever the crane has carried it", 10.0],
+	&"reefer": ["OPEN THE REEFER\ncold fog pours out across the lane", 22.0],
 }
 ## The factory's belts carry whoever stands on them. Where the kiosks riding a
 ## belt are depends only on the time left in the round and on `line_base`, which
@@ -32,10 +34,23 @@ const WELD_SWEEP := 3.6
 const WELD_BELT := Vector3(0, 0, -5.4)       # from the welder's console to the middle of its sweep, in the console's own space
 const WELD_STAB := [0.45, 0.9, 0.6]          # seconds: coming down, held on the belt, going back up
 const PAINT_S := 10.0
+## The docks' gantry crane carries a container up and down the middle lane all
+## match long; like the yard crane, where it hangs depends only on the time left.
+const GANTRY_CYCLE_S := 44.0
+const GANTRY_SWEEP := 22.0
+const GANTRY_DROP := [2.0, 1.4, 1.2]         # seconds: coming down (the warning), on the quay, going back up
+const GANTRY_HALF := Vector2(3.3, 1.5)       # half the container's footprint: along its travel, across it
+const REEFER_S := 11.0
+const REEFER_REACH := [5.0, 8.6]             # metres out from the middle of the box to each cloud
 const LIFT_S := 3.0
 
 
 ## How far along its sweep the welding arm has swung, in its console's own space.
+## Where the gantry's load hangs, in the space of the level's "gantry" place.
+static func gantry_offset(round_left: float) -> Vector3:
+	return Vector3(GANTRY_SWEEP * sin(TAU * fmod(maxf(round_left, 0.0), GANTRY_CYCLE_S) / GANTRY_CYCLE_S), 0, 0)
+
+
 static func weld_offset(round_left: float) -> Vector3:
 	return Vector3(WELD_SWEEP * sin(TAU * fmod(maxf(round_left, 0.0), WELD_CYCLE_S) / WELD_CYCLE_S), 0, 0)
 
@@ -200,6 +215,23 @@ func request_use(id: int, idx: int, facing: Vector3) -> void:
 				if props[j]["kind"] == &"lift":
 					props[j]["ready_at"] = p["ready_at"]
 			game.broadcast(&"_ev_prop", [idx, &"lift", [lift_up, LIFT_S]])
+		&"gantry":
+			for j in props.size():               # every control post works the one crane
+				if props[j]["kind"] == &"gantry" and not props[j]["run"].is_empty():
+					return
+			p["run"] = {"gantry": true, "t0": now, "hit": [], "by": id}
+			for j in props.size():
+				if props[j]["kind"] == &"gantry":
+					props[j]["ready_at"] = p["ready_at"]
+			game.broadcast(&"_ev_prop", [idx, &"setdown", GANTRY_DROP])
+		&"reefer":
+			var box: Transform3D = places.get("reefer", Transform3D(Basis.IDENTITY, p["pos"]))
+			var fog: Array = []
+			for reach: float in REEFER_REACH:
+				var at_cloud: Vector3 = box.origin - box.basis.z.normalized() * reach + Vector3(0, 1.2, 0)
+				fog.append(at_cloud)
+				smokes.append({"pos": at_cloud, "until": now + int(REEFER_S * 1000.0)})
+			game.broadcast(&"_ev_prop", [idx, &"fog", [fog, REEFER_S]])
 		&"gate":
 			var open: bool = not p.get("open", false)
 			p["open"] = open
@@ -259,6 +291,30 @@ func tick() -> void:
 							server.state(id)["safe_until"] = 0
 							server.damage(id, 99, run["by"], &"freight lift", [], &"", shaft)
 			if t >= LIFT_S:
+				p["run"] = {}
+			continue
+		if run.has("gantry"):
+			# On the quay and still travelling with the trolley: whoever is under the box is hit by it.
+			if t >= GANTRY_DROP[0] and t < GANTRY_DROP[0] + GANTRY_DROP[1]:
+				var left: float = (server.round_ends_msec - now) / 1000.0
+				var rail: Transform3D = places.get("gantry", Transform3D(Basis.IDENTITY, p["pos"]))
+				var under: Vector3 = rail * gantry_offset(left)
+				var along: Vector3 = (rail * gantry_offset(left - 0.1) - under).normalized()
+				for id: int in Net.players:
+					if run["hit"].has(id) or not server.last.has(id) or not server.state(id)["alive"]:
+						continue
+					var gap: Vector3 = rail.basis.inverse() * (server.last[id]["pos"] - under)
+					if absf(gap.x) < GANTRY_HALF.x and absf(gap.z) < GANTRY_HALF.y and gap.y < 2.8 and gap.y > -1.0:
+						run["hit"].append(id)
+						var shove := (along + Vector3.UP * 0.6).normalized() * 9.0
+						if id < 0:
+							if game.bots != null:
+								game.bots.shove(id, shove)
+						else:
+							game.send_to(id, &"_ev_knock", [shove])
+						server.state(id)["safe_until"] = 0
+						server.damage(id, 14, run["by"], &"container", [], &"", under)
+			elif t >= GANTRY_DROP[0] + GANTRY_DROP[1] + GANTRY_DROP[2]:
 				p["run"] = {}
 			continue
 		if run.has("crush"):
