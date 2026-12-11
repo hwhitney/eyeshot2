@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"ishihara"
+display_name = "THE ISHIHARA"
+slot = 1
+damage = 3
+interval_ms = 170
+magazine = 12
+reserve = 36
+reload_ms = 1300
+gun_range = 45.0
+spread_deg = 1.2
+recoil_deg = 1.0
+conditions = Array[StringName]([&"colorblind"])
+alt = &"plate"
+alt_cost = 4
+alt_interval_ms = 800
+card_lines = PackedStringArray("3 dmg · quick and exact · inflicts DEUTERANOPIA", "reds and greens fall together for 3 s a hit", "right mouse: TEST PLATE, 4 rounds · a 2 m disc that stops shots for 6 s", "throw it down in a doorway, fight from its edge")

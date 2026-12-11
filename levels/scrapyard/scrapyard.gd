@@ -36,6 +36,13 @@ var _clock := 0.0
 
 
 func _ready() -> void:
+	# Guns added since the layout was generated (tools/gen_scrapyard.py).
+	for extra: Array in [["ishihara_A", Vector3(5, 0, 8)], ["ishihara_B", Vector3(14, 0, -13)],
+			["detacher_A", Vector3(-16, 0, 2)], ["desiccator_A", Vector3(26, 0, 22)]]:
+		var spot := Marker3D.new()
+		spot.name = extra[0]
+		spot.position = extra[1]
+		$Pickups.add_child(spot)
 	if DisplayServer.get_name() == "headless":
 		set_process(false)           # a dedicated server or a test: collision and markers are all it needs
 		return

@@ -13,6 +13,10 @@ uniform float tunnel_radius = 0.52;
 uniform float seg_line = 0.0;      // bifocals: 1 draws the top edge of the reading segment
 uniform float macula = 0.0;        // macular degeneration: the centre of the field fades and warps
 uniform float squint = 0.0;
+uniform float deutan = 0.0;        // deuteranopia: the green cones drop out
+uniform float curtain = 0.0;       // retinal detachment: a shadow rising from below
+uniform float dry_film = 0.0;      // dry eye: the tear film breaking up between blinks
+uniform float clock = 0.0;
 uniform float dilation = 0.0;
 uniform float cataract = 0.0;      // clouded lens: veiling haze, glare, yellow-brown cast
 uniform float dazzle = 0.0;
@@ -324,6 +328,43 @@ void fragment() {
 		vec3 fill = textureLod(screen_tex, uv + bend * 2.0, 6.0).rgb;
 		fill = mix(fill, vec3(dot(fill, vec3(0.2126, 0.7152, 0.0722))), 0.75) * 0.42;
 		c = mix(c, fill, gone * 0.96);
+	}
+
+	if (dry_film > 0.001) {
+		// A dry eye is not evenly blurred. The tear film breaks into dry spots
+		// that smear the image in patches, with a gritty glare on bright things;
+		// a blink wets the cornea and it all snaps clear for a couple of seconds.
+		float spots = smoothstep(0.75 - 0.6 * dry_film, 1.0, vnoise(uv * vec2(aspect, 1.0) * 6.0 + 17.0) + 0.35 * vnoise(uv * 19.0));
+		vec3 smeared = textureLod(screen_tex, uv + vec2(0.0, 0.004 * dry_film), 2.0 + 2.5 * dry_film).rgb;
+		c = mix(c, smeared, clamp(spots * 1.3 + 0.25 * dry_film, 0.0, 1.0) * dry_film);
+		float bright = smoothstep(0.7, 1.2, dot(smeared, vec3(0.33)));
+		c += vec3(0.10, 0.09, 0.07) * bright * dry_film;
+	}
+
+	if (curtain > 0.001) {
+		// A detaching retina stops seeing where it has lifted. Fluid collects
+		// low in the eye... but the image is upside down on the retina, so the
+		// shadow most often climbs from below or the side: a grey-black curtain
+		// with a soft billowing edge, and arcs of light (photopsia) at its margin.
+		vec2 q = (uv - 0.5) * vec2(aspect, 1.0);
+		float edge = 0.62 - 0.62 * curtain + 0.10 * q.x * q.x
+			+ 0.035 * sin(q.x * 5.0 + clock * 0.7) + 0.05 * (vnoise(vec2(q.x * 3.0, clock * 0.25)) - 0.5);
+		float under = smoothstep(edge - 0.02, edge + 0.07, q.y + 0.08 * (-q.x));
+		vec3 lifted = textureLod(screen_tex, uv + vec2(0.012 * sin(clock * 1.3 + q.x * 9.0), 0.0), 4.5).rgb;
+		lifted = vec3(dot(lifted, vec3(0.2126, 0.7152, 0.0722))) * 0.10;
+		c = mix(c, lifted, under * 0.97);
+		float rim = exp(-pow((q.y - 0.08 * q.x - edge) / 0.018, 2.0));
+		float flash = pow(max(0.0, sin(clock * 9.0 + q.x * 14.0)) * step(0.6, vnoise(vec2(floor(clock * 3.0), 2.0))), 8.0);
+		c += vec3(0.9, 0.95, 1.0) * rim * flash * 0.8 * curtain;
+	}
+
+	if (deutan > 0.001) {
+		// Deuteranopia (Machado, Oliveira and Fernandes 2009, full severity):
+		// with no green cones, red and green are told apart only by brightness.
+		vec3 d = vec3(dot(c, vec3(0.367322, 0.860646, -0.227968)),
+					  dot(c, vec3(0.280085, 0.672501, 0.047413)),
+					  dot(c, vec3(-0.011820, 0.042940, 0.968881)));
+		c = mix(c, d, deutan);
 	}
 
 	// The uncorrected eye sees a little less colour; the glasses restore it inside the lenses.

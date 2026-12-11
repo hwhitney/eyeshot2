@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"colorblind"
+display_name = "DEUTERANOPIA"
+seconds_per_hit = 3.0
+cap_seconds = 12.0
+fixed = false
+magnitude = 1.0
+card_text = "DEUTERANOPIA — no green cones: reds, greens and browns fall together · +3s per hit to 12s"

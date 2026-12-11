@@ -28,6 +28,7 @@ var camera: Camera3D
 var squint_target := 0.0
 
 var _squint := 0.0
+var _was_squinting := false
 var _depth_view: SubViewport
 var _depth_cam: Camera3D
 var _depth_check := "--depth-check" in OS.get_cmdline_user_args()
@@ -149,11 +150,19 @@ func _update_lens(delta: float) -> Vector2:
 	var rate := Vector2(wrapf(look.x - _last_look.x, -PI, PI), look.y - _last_look.y) / delta
 	_last_look = look
 	var target := Vector2(clampf(rate.x * 0.0045, -0.03, 0.03), clampf(rate.y * 0.0045, -0.03, 0.03))
-	_lens_velocity += ((target - _lens_offset) * 220.0 - _lens_velocity * 18.0) * delta
-	_lens_offset += _lens_velocity * delta
 	var chain_target := Vector2(clampf(rate.x * 0.02, -0.10, 0.10), clampf(rate.y * 0.012, -0.05, 0.05))
-	_chain_velocity += ((chain_target - _chain_swing) * 60.0 - _chain_velocity * 5.0) * delta
-	_chain_swing += _chain_velocity * delta
+	# Springs stepped in small slices: a long frame (a hitch, a slow machine)
+	# must not throw the glasses across the face.
+	var left := minf(delta, 0.25)
+	while left > 0.0:
+		var dt := minf(left, 1.0 / 120.0)
+		left -= dt
+		_lens_velocity += ((target - _lens_offset) * 220.0 - _lens_velocity * 18.0) * dt
+		_lens_offset += _lens_velocity * dt
+		_chain_velocity += ((chain_target - _chain_swing) * 60.0 - _chain_velocity * 5.0) * dt
+		_chain_swing += _chain_velocity * dt
+	_lens_offset = _lens_offset.clamp(Vector2(-0.06, -0.06), Vector2(0.06, 0.06))
+	_chain_swing = _chain_swing.clamp(Vector2(-0.2, -0.1), Vector2(0.2, 0.1))
 	return Vector2(0.5 + _lens_offset.x * size.y / size.x, 0.5 + _lens_offset.y)
 
 
@@ -189,6 +198,9 @@ func _process(delta: float) -> void:
 	if state == null:
 		return
 	_clock += delta
+	if squint_target > 0.5 and not _was_squinting:
+		state.blink()
+	_was_squinting = squint_target > 0.5
 	_squint = move_toward(_squint, squint_target, delta * 7.0)
 
 	_update_depth()
@@ -235,6 +247,10 @@ func _process(delta: float) -> void:
 	_optics.set_shader_parameter("seg_add", VisionState.BIFOCAL_ADD_D if bifocal else 0.0)
 	_retina.set_shader_parameter("seg_line", 1.0 if bifocal else 0.0)
 	_retina.set_shader_parameter("macula", state.macula_amount())
+	_retina.set_shader_parameter("deutan", state.colorblind_amount())
+	_retina.set_shader_parameter("curtain", state.detach_amount())
+	_retina.set_shader_parameter("dry_film", state.dry_film_amount())
+	_retina.set_shader_parameter("clock", _clock)
 	_optics.set_shader_parameter("kerato", state.kerato_amount())
 	_optics.set_shader_parameter("kerato_px", get_viewport().get_visible_rect().size.y / 720.0)
 	_retina.set_shader_parameter("tunnel_amount", state.tunnel_amount())

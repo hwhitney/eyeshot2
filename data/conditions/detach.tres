@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"detach"
+display_name = "RETINAL DETACHMENT"
+seconds_per_hit = 5.0
+cap_seconds = 10.0
+fixed = false
+magnitude = 1.0
+card_text = "RETINAL DETACHMENT — a dark curtain rises over the field, with flashes at the edge · +5s per burst to 10s"

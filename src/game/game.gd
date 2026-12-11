@@ -34,6 +34,7 @@ const Pickup := preload("res://src/game/pickup.gd")
 const ShotFx := preload("res://src/fx/shot_fx.gd")
 const Kiosk := preload("res://src/props/kiosk.gd")
 const Eggs := preload("res://src/game/eggs.gd")
+const TestPlate := preload("res://src/fx/test_plate.gd")
 const Clinic := preload("res://src/props/clinic.gd")
 
 const SEND_INTERVAL := 1.0 / 30.0
@@ -613,7 +614,7 @@ func _update_alt(playing: bool) -> void:
 	var wants := (playing and Input.is_action_just_pressed(&"scope")) or (_auto_alt and alive)
 	if not wants or not alive or round_over or is_reloading() or local_player.squinting:
 		return
-	if not def.alt in [&"detonate", &"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick"]:
+	if not def.alt in [&"detonate", &"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash"]:
 		return
 	var now := Time.get_ticks_msec()
 	if def.alt != &"detonate":
@@ -1075,11 +1076,29 @@ func _ev_rocket(rid: int, shooter: int, _weapon_id: StringName, origin: Vector3,
 	fx.origin = origin
 	fx.aim = aim
 	fx.speed = Weapons.get_def(_weapon_id).rocket_speed
+	fx.blob = _weapon_id != &"cannon"
 	# Our own rocket is seen leaving the cannon in our hands, not our face.
 	if shooter == multiplayer.get_unique_id() and viewmodel != null:
 		fx.launch_from = viewmodel.muzzle()
 	add_child(fx)
 	_rockets[rid] = fx
+
+
+## A clinging blob landed there and is waiting.
+@rpc("authority", "call_remote", "reliable")
+func _ev_stick(rid: int, at: Vector3) -> void:
+	if _rockets.has(rid):
+		_rockets[rid].stick(at)
+
+
+## A test plate (the Ishihara's secondary) stands there for a while: a real
+## thing in the world, on the server too, so it stops shots and people alike.
+@rpc("authority", "call_remote", "reliable")
+func _ev_plate(foot: Vector3, yaw: float, seconds: float, _owner: int) -> void:
+	var plate := TestPlate.new()
+	plate.seconds = seconds
+	add_child(plate)
+	plate.global_transform = Transform3D(Basis(Vector3.UP, yaw), foot)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1565,6 +1584,14 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 				hud.show_notice("CRANE MAGNET COMING DOWN")
 			elif hud != null and action == &"crush":
 				hud.show_notice("COMPACTOR RUNNING — GET OUT OF THE BAY")
+			elif hud != null and action == &"weld":
+				hud.show_notice("WELDING ARM COMING DOWN")
+			elif hud != null and action == &"mist":
+				hud.show_notice("PAINT BOOTH SPRAYING")
+			elif hud != null and action == &"line" and _prop_ready.size() > 0 and Time.get_ticks_msec() > 4000:
+				hud.show_notice("THE LINE IS RUNNING %s" % ("FORWARDS" if float(args[0]) > 0.0 else "BACKWARDS"))
+			elif hud != null and action == &"lift" and float(args[1]) > 1.0:
+				hud.show_notice("FREIGHT LIFT GOING %s — KEEP CLEAR" % ("UP" if bool(args[0]) else "DOWN"))
 
 
 @rpc("authority", "call_remote", "reliable")

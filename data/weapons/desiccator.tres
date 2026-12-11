@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"desiccator"
+display_name = "THE DESICCATOR"
+slot = 2
+damage = 1
+interval_ms = 130
+magazine = 60
+reserve = 0
+recharge_ms = 260
+gun_range = 6.0
+fire_mode = &"cone"
+cone_deg = 9.0
+recoil_deg = 0.2
+conditions = Array[StringName]([&"dryeye"])
+alt = &"dash"
+alt_cost = 15
+alt_interval_ms = 900
+card_lines = PackedStringArray("1 dmg a tick · a 6 m stream of hot air, hits everyone in it", "inflicts DRY EYE: their view smears until they blink (squint)", "right mouse: AFTERBURNER, 15 charge · throws you forward", "recharges by itself · close a gap, or leave one")

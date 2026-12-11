@@ -54,7 +54,15 @@ const DEFS: Array[ConditionDef] = [
 	preload("res://data/conditions/inspection.tres"),
 	preload("res://data/conditions/macular.tres"),
 	preload("res://data/conditions/kerato.tres"),
+	preload("res://data/conditions/colorblind.tres"),
+	preload("res://data/conditions/detach.tres"),
+	preload("res://data/conditions/dryeye.tres"),
 ]
+
+## Dry eye: how far the tear film has broken up since the last blink, 0..1.
+## A blink (the start of a squint) lays a fresh film; it lasts a couple of seconds.
+const TEAR_FILM_S := 2.4
+var tear_film := 0.0
 
 const GLASSES_WINDOW := 0.30     ## half the height of the clear field through the glasses, fraction of screen height
 const GLASSES_LENS_HP := 10
@@ -161,6 +169,7 @@ func dark_amount() -> float:
 
 
 func tick(delta: float) -> void:
+	tear_film = minf(1.0, tear_film + delta / TEAR_FILM_S) if time_left(&"dryeye") > 0.0 else 0.0
 	dark_left = maxf(0.0, dark_left - delta)
 	_dark = move_toward(_dark, 1.0 if dark_left > 0.0 else 0.0, delta * (0.9 if dark_left > 0.0 else 2.5))
 	for id: StringName in timers.keys():
@@ -234,7 +243,7 @@ func bare_diopters() -> float:
 	if corrected:
 		return 0.0
 	var e := error_lensed() if aid == &"contacts" else error_bare()
-	return defocus(e, 1000.0, accommodation) + DRY_EYE_D * dryness()
+	return defocus(e, 1000.0, accommodation) + DRY_EYE_D * dryness() + def(&"dryeye").magnitude * dry_film_amount()
 
 
 ## "−3.25 −1.00 × 090": the eye as a prescription.
@@ -302,6 +311,27 @@ func macula_amount() -> float:
 func kerato_amount() -> float:
 	var left := time_left(&"kerato")
 	return clampf(left / 0.8, 0.0, 1.0) * lerpf(0.6, 1.0, clampf(left / def(&"kerato").cap_seconds, 0.0, 1.0))
+
+
+## Deuteranopia: how far the green cones have dropped out, 0..1.
+func colorblind_amount() -> float:
+	return clampf(time_left(&"colorblind") / 0.7, 0.0, 1.0)
+
+
+## Retinal detachment: how far up the field the curtain has come, 0..1.
+func detach_amount() -> float:
+	var left := time_left(&"detach")
+	return clampf(left / def(&"detach").cap_seconds, 0.0, 1.0) * clampf(left / 0.8, 0.0, 1.0)
+
+
+## Dry eye: how smeared the view is right now, 0..1 (zero just after a blink).
+func dry_film_amount() -> float:
+	return tear_film * clampf(time_left(&"dryeye") / 1.0, 0.0, 1.0)
+
+
+## The lids closed and opened: a fresh tear film.
+func blink() -> void:
+	tear_film = 0.0
 
 
 func tunnel_amount() -> float:
@@ -372,6 +402,12 @@ func readout() -> PackedStringArray:
 		out.append("UNDER INSPECTION   seen through walls   %.1fs" % time_left(&"inspection"))
 	if time_left(&"macular") > 0.0:
 		out.append("MACULAR DEGENERATION   central field −%d%%   %.1fs" % [roundi(macula_amount() * 100.0), time_left(&"macular")])
+	if time_left(&"colorblind") > 0.0:
+		out.append("DEUTERANOPIA   red-green   %.1fs" % time_left(&"colorblind"))
+	if time_left(&"detach") > 0.0:
+		out.append("RETINAL DETACHMENT   field −%d%%   %.1fs" % [roundi(detach_amount() * 55.0), time_left(&"detach")])
+	if time_left(&"dryeye") > 0.0:
+		out.append("DRY EYE   blink to clear (squint)   %.1fs" % time_left(&"dryeye"))
 	if time_left(&"kerato") > 0.0:
 		out.append("KERATOCONUS   ghosting   %.1fs" % time_left(&"kerato"))
 	if time_left(&"glaucoma") > 0.0:

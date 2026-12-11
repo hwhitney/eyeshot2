@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"dryeye"
+display_name = "DRY EYE"
+seconds_per_hit = 0.8
+cap_seconds = 9.0
+fixed = false
+magnitude = 3.0
+card_text = "DRY EYE — the tear film breaks up and the view smears until you blink (tap squint) · +0.8s per hit to 9s"

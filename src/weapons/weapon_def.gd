@@ -47,6 +47,9 @@ enum Slot { MELEE, SIDEARM, HEAVY }
 ##   &"focus"     held: the bolts cross at cross_far_m instead of cross_m
 ##   &"flash"     a flash bulb: everyone in front who is looking at the shooter is dazzled; spends alt_cost
 ##   &"lance"     a beam weapon's whole remaining charge in one exact shot; needs at least alt_cost
+##   &"plate"     stands a test plate 1.6 m ahead: a disc that stops shots and people for PLATE_S; spends alt_cost
+##   &"mine"      a rocket weapon's blob that clings where it lands and bursts when someone comes near; spends alt_cost
+##   &"dash"      throws the shooter forward along the aim; spends alt_cost
 ##   &"kick"      a blank: throws the shooter back along the barrel and everyone in the cone away; spends alt_cost
 @export var alt: StringName = &""
 ## Rounds the right-mouse action spends, and the pause after it.

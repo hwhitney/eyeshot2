@@ -12,6 +12,10 @@ var aim := Vector3.FORWARD
 var speed := 24.0
 ## Where the shooter saw it leave (their muzzle); blended onto the true path over the first metres.
 var launch_from := Vector3.INF
+## A gel blob rather than a rocket (the Detacher).
+var blob := false
+var _stuck := false
+var _age := 0.0
 
 var _d := RocketPath.START
 var _puff_in := 0.0
@@ -19,9 +23,28 @@ var _trail_mat: StandardMaterial3D
 
 
 func _ready() -> void:
-	var model := Model.instantiate()
-	add_child(model)
-	ToonKit.dress(model, ToonKit.standard(Color("5736d9")))
+	if blob:
+		var ball := MeshInstance3D.new()
+		var mesh := SphereMesh.new()
+		mesh.radius = 0.13
+		mesh.height = 0.26
+		ball.mesh = mesh
+		var gel := StandardMaterial3D.new()
+		gel.albedo_color = Color(0.16, 0.10, 0.22, 0.92)
+		gel.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		gel.roughness = 0.12
+		gel.rim_enabled = true
+		gel.rim = 0.8
+		gel.emission_enabled = true
+		gel.emission = Color("7b3cff")
+		gel.emission_energy_multiplier = 0.5
+		ball.material_override = gel
+		ball.name = "Blob"
+		add_child(ball)
+	else:
+		var model := Model.instantiate()
+		add_child(model)
+		ToonKit.dress(model, ToonKit.standard(Color("5736d9")))
 	var glow := OmniLight3D.new()
 	glow.light_color = Color("ffb070")
 	glow.omni_range = 4.0
@@ -42,7 +65,19 @@ func _where(d: float) -> Vector3:
 	return p
 
 
+## The blob has landed and clings there, pulsing, until it bursts.
+func stick(at: Vector3) -> void:
+	_stuck = true
+	global_position = at
+
+
 func _process(delta: float) -> void:
+	_age += delta
+	if _stuck:
+		var ball := get_node_or_null("Blob") as Node3D
+		if ball != null:
+			ball.scale = Vector3(1.25, 0.8, 1.25) * (1.0 + 0.10 * sin(_age * 7.0))
+		return
 	var before := global_position
 	_d += speed * delta
 	var now := _where(_d)

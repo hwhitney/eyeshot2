@@ -29,6 +29,9 @@ const HELD := {
 	&"dilator": ["res://art/weapons/dilator/dilator.glb", 0.95],
 	&"macular": ["res://art/weapons/macular/macular.glb", 0.85],
 	&"kerato": ["res://art/weapons/kerato/kerato.glb", 0.9],
+	&"ishihara": ["res://art/weapons/ishihara/ishihara.glb", 0.95],
+	&"detacher": ["res://art/weapons/detacher/detacher.glb", 0.9],
+	&"desiccator": ["res://art/weapons/desiccator/desiccator.glb", 0.9],
 }
 const MARK_SHADER := "shader_type spatial;
 render_mode unshaded, blend_add, depth_test_disabled, depth_draw_never, shadows_disabled;

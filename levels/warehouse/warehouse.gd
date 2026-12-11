@@ -29,7 +29,9 @@ func _ready() -> void:
 	$Props.add_child(breaker)
 	# Guns added since the layout was generated (tools/gen_warehouse.py).
 	for extra: Array in [["dilator_A", Vector3(10, 0, 14)], ["dilator_B", Vector3(-20, 0, -8)],
-			["macular_A", Vector3(-30, 0, -6)], ["kerato_A", Vector3(30, 0, 0)]]:
+			["macular_A", Vector3(-30, 0, -6)], ["kerato_A", Vector3(30, 0, 0)],
+			["ishihara_A", Vector3(-10, 0, 14)], ["ishihara_B", Vector3(20, 0, -8)],
+			["detacher_A", Vector3(0, 0, -20)], ["desiccator_A", Vector3(27, 0, 6)]]:
 		var spot := Marker3D.new()
 		spot.name = extra[0]
 		spot.position = extra[1]

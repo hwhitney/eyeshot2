@@ -1,0 +1,26 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"detacher"
+display_name = "THE DETACHER"
+slot = 2
+damage = 7
+interval_ms = 700
+magazine = 2
+reserve = 6
+reload_ms = 1700
+gun_range = 40.0
+fire_mode = &"rocket"
+splash_radius = 4.5
+splash_min_damage = 2
+rocket_speed = 17.0
+knockback = 6.0
+recoil_deg = 3.0
+conditions = Array[StringName]([&"detach"])
+alt = &"mine"
+alt_cost = 1
+alt_interval_ms = 700
+card_lines = PackedStringArray("7 dmg at the centre, 2 at 4.5 m · a slow blob of gel", "inflicts RETINAL DETACHMENT: a dark curtain climbs the view", "right mouse: STICK IT, the blob clings where it lands", "and bursts when someone comes within 2.5 m · two at a time")

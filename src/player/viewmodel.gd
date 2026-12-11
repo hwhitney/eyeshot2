@@ -18,6 +18,9 @@ const VIEWS := {
 	&"dilator": preload("res://src/weapons/views/dilator_view.gd"),
 	&"macular": preload("res://src/weapons/views/macular_view.gd"),
 	&"kerato": preload("res://src/weapons/views/kerato_view.gd"),
+	&"ishihara": preload("res://src/weapons/views/ishihara_view.gd"),
+	&"detacher": preload("res://src/weapons/views/detacher_view.gd"),
+	&"desiccator": preload("res://src/weapons/views/desiccator_view.gd"),
 }
 
 const ELBOW := Vector3(0.40, -0.50, -0.26)

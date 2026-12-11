@@ -497,7 +497,7 @@ func request_alt(id: int, aim: Vector3) -> void:
 			if r["shooter"] == id:
 				_explode(r, r["pos"])
 		return
-	if not def.alt in [&"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick"] or now < int(s["next_attack"]):
+	if not def.alt in [&"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash"] or now < int(s["next_attack"]):
 		return
 	var w: Dictionary = s["weapons"][s["held"]]
 	if int(w["mag"]) < def.alt_cost:
@@ -524,6 +524,34 @@ func request_alt(id: int, aim: Vector3) -> void:
 		_hitscan(id, shot, origin, aim, 0.0, true, false)
 	elif def.alt == &"flash":
 		_flash(id, def, origin, aim)
+	elif def.alt == &"plate":
+		# Stood on the floor a stride and a half ahead, square to the aim.
+		var flat := Vector3(aim.x, 0.0, aim.z).normalized() if absf(aim.y) < 0.98 else Vector3.FORWARD.rotated(Vector3.UP, from["yaw"])
+		var reach := 1.6
+		var wall := world_ray(origin, origin + flat * (reach + 0.3))
+		if not wall.is_empty():
+			reach = maxf(0.6, origin.distance_to(wall["position"]) - 0.3)
+		var foot: Vector3 = from["pos"] + flat * reach
+		var args := [foot, atan2(-flat.x, -flat.z), PLATE_S, id]
+		game.broadcast(&"_ev_plate", args)
+		if Net.is_dedicated:
+			game.callv(&"_ev_plate", args)        # the server needs the thing itself, to stop shots
+	elif def.alt == &"mine":
+		var mine: Array = []
+		for r: Dictionary in rockets:
+			if r["shooter"] == id and r.get("sticky", false):
+				mine.append(r)
+		if mine.size() >= MINES_EACH:
+			_explode(mine[0], mine[0]["pos"])
+		_launch(id, def, origin, aim, true)
+	elif def.alt == &"dash":
+		var go := aim * 15.0 + Vector3.UP * 3.0
+		game.broadcast(&"_ev_shot", [id, def.id, origin, origin - aim * 2.0, 0])
+		if id < 0:
+			if game.bots != null:
+				game.bots.shove(id, go)
+		else:
+			game.send_to(id, &"_ev_knock", [go])
 	elif def.alt == &"kick":
 		_airblast(id, def, origin, aim)
 		var back := -aim * 11.5 + Vector3.UP * 2.5
@@ -829,27 +857,55 @@ func _first_body(origin: Vector3, dir: Vector3, reach: float, shooter: int) -> D
 
 ## A rocket leaves the cannon. It is simulated here, a step per tick; clients
 ## draw the same path from the launch event and are told when it bursts.
-func _launch(shooter: int, def: WeaponDef, origin: Vector3, aim: Vector3) -> void:
+const PLATE_S := 6.0
+const MINES_EACH := 2
+const MINE_REACH := 2.5
+const MINE_LIFE_MS := 30000
+
+func _launch(shooter: int, def: WeaponDef, origin: Vector3, aim: Vector3, sticky: bool = false) -> void:
 	var r := {"rid": _next_rocket_id, "shooter": shooter, "def": def, "origin": origin, "aim": aim,
-		"d": RocketPath.START, "pos": RocketPath.at(origin, aim, RocketPath.START)}
+		"d": RocketPath.START, "pos": RocketPath.at(origin, aim, RocketPath.START), "sticky": sticky}
 	_next_rocket_id += 1
 	game.broadcast(&"_ev_rocket", [r["rid"], shooter, def.id, origin, aim])
 	var wall := world_ray(origin, r["pos"])
-	if not wall.is_empty():
+	if not wall.is_empty() and not sticky:
 		_explode(r, wall["position"] - aim * 0.1)     # fired with the muzzle against a wall
 		return
 	rockets.append(r)
+	if not wall.is_empty():
+		_stick(r, wall["position"] - aim * 0.1)
+
+
+func _stick(r: Dictionary, at: Vector3) -> void:
+	r["pos"] = at
+	r["stuck_until"] = Time.get_ticks_msec() + MINE_LIFE_MS
+	game.broadcast(&"_ev_stick", [r["rid"], at])
 
 
 func _tick_rockets(delta: float) -> void:
 	for r: Dictionary in rockets.duplicate():
 		var def: WeaponDef = r["def"]
+		if r.has("stuck_until"):
+			# A clinging blob waits for somebody other than its owner to come close.
+			var near := Time.get_ticks_msec() > int(r["stuck_until"])
+			for id: int in Net.players:
+				if near or id == r["shooter"] or not last.has(id) or not state(id)["alive"]:
+					continue
+				var chest: Vector3 = last[id]["pos"] + Vector3(0, TORSO_SPHERES[1], 0)
+				near = chest.distance_to(r["pos"]) < MINE_REACH and world_ray(r["pos"], chest).is_empty()
+			if near:
+				_explode(r, r["pos"])
+			continue
 		var d: float = float(r["d"]) + def.rocket_speed * delta
 		var next := RocketPath.at(r["origin"], r["aim"], d)
 		var from: Vector3 = r["pos"]
 		var wall := world_ray(from, next)
 		if not wall.is_empty():
-			_explode(r, wall["position"] - (next - from).normalized() * 0.1)
+			var at: Vector3 = wall["position"] - (next - from).normalized() * 0.1
+			if r.get("sticky", false):
+				_stick(r, at)
+			else:
+				_explode(r, at)
 			continue
 		var struck := 0
 		for id: int in Net.players:
