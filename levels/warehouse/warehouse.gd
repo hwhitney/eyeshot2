@@ -486,7 +486,7 @@ func _build_signs() -> void:
 	for x: float in [-27.0, -9.0, 9.0, 27.0]:
 		_backed_label("BAY %02d" % n, Vector3(x, 5.35, HY - 0.22), PI, 0.34, Color("ffce5e"), Vector2(1.5, 0.55))
 		n += 1
-	_backed_label("OFFICE", Vector3(-33.0, 2.85, -17.75), 0.0, 0.30, Color("5eecff"), Vector2(1.9, 0.5))
+	_backed_label("CONTROL ROOM", Vector3(-33.0, 2.85, -17.75), 0.0, 0.26, Color("5eecff"), Vector2(2.9, 0.5))
 
 
 ## Every crate stack carries the stencils of the real crates: build phase and a

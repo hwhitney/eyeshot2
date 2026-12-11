@@ -131,31 +131,42 @@ c.tilt(mark, "Y", -14.0, (-W / 2 - 0.08, 0, 0.0))
 c.build()
 export_glb(os.path.join(ART, "open_crate.glb"))
 
-# ======================================================================== desk
+# ============================================================== camera console
+# (still "desk" to the game: the thing you use to check the cameras). A stand-up
+# console: sloped control deck, a bank of three screens under a hood. You face +Y to use it.
 reset()
 d = Part("Desk", (0, 0, 0))
-slab(d, (-0.80, -0.40, 0.72), (0.80, 0.40, 0.76), "timber", chamfer=0.20)
-for x in (-0.74, 0.74):
-    slab(d, (x - 0.03, -0.36, 0.0), (x + 0.03, 0.36, 0.72), "steel_dark", chamfer=0.10)
-slab(d, (-0.74, 0.30, 0.30), (0.74, 0.33, 0.70), "steel_dark", chamfer=0.10)
-slab(d, (0.30, -0.34, 0.20), (0.70, 0.28, 0.70), "steel", chamfer=0.06)                                  # drawer unit
-for z in (0.36, 0.54):
-    slab(d, (0.42, -0.355, z), (0.58, -0.34, z + 0.02), "chrome", chamfer=0.20)
-d.beam((0, 0.18, 0.76), (0, 0.18, 1.00), 0.06, 0.04, "steel_dark")                                       # monitor
-slab(d, (-0.12, 0.10, 0.76), (0.12, 0.26, 0.775), "steel_dark", chamfer=0.20)
-slab(d, (-0.32, 0.165, 0.92), (0.32, 0.195, 1.30), "steel_dark", chamfer=0.10)
-slab(d, (-0.30, 0.160, 0.94), (0.30, 0.166, 1.28), "glow", chamfer=0.04)
-slab(d, (-0.22, -0.20, 0.76), (0.22, -0.06, 0.775), "steel_dark", chamfer=0.20)                          # keyboard
-d.lathe([(0, 0.0), (0.045, 0.0), (0.04, 0.10), (0, 0.10)], "panel", center=(-0.55, -0.05, 0.76), seg=10)  # mug
-# the chair, pushed back a little
-d.lathe([(0.03, 0.06), (0.03, 0.44)], "chrome", center=(0.05, -0.85, 0), seg=8)
-for a in range(5):
-    ang = math.radians(72 * a + 10)
-    d.beam((0.05, -0.85, 0.06), (0.05 + math.cos(ang) * 0.30, -0.85 + math.sin(ang) * 0.30, 0.04), 0.045, 0.03, "steel_dark", up=UP)
-slab(d, (-0.19, -1.08, 0.44), (0.29, -0.62, 0.52), "rubber", chamfer=0.30)
-mark = d.mark()
-slab(d, (-0.17, -1.12, 0.58), (0.27, -1.06, 1.06), "rubber", chamfer=0.30)
-d.tilt(mark, "X", -8.0, (0.05, -1.09, 0.58))
+slab(d, (-0.80, -0.36, 0.0), (0.80, 0.40, 0.10), "steel_dark", chamfer=0.10)                           # plinth
+slab(d, (-0.76, -0.30, 0.10), (0.76, 0.38, 0.88), "steel", chamfer=0.06)                               # cabinet
+for x in (-0.50, 0.0, 0.50):                                                                           # service doors and vents
+    slab(d, (x - 0.21, -0.312, 0.16), (x + 0.21, -0.298, 0.80), "panel_rib", chamfer=0.05)
+    for z in (0.24, 0.30, 0.36):
+        slab(d, (x - 0.14, -0.322, z), (x + 0.14, -0.310, z + 0.025), "steel_dark", chamfer=0.2)
+    slab(d, (x + 0.13, -0.326, 0.56), (x + 0.16, -0.310, 0.68), "chrome", chamfer=0.2)
+mark = d.mark()                                                                                        # the sloped deck
+slab(d, (-0.78, -0.40, 0.86), (0.78, 0.06, 0.93), "steel_dark", chamfer=0.14)
+slab(d, (-0.34, -0.34, 0.93), (0.10, -0.14, 0.942), "face", chamfer=0.2)                               # keys
+for i in range(5):
+    for j in range(2):
+        slab(d, (-0.31 + i * 0.082, -0.32 + j * 0.085, 0.942), (-0.25 + i * 0.082, -0.255 + j * 0.085, 0.952), "panel", chamfer=0.25)
+for i, mat in enumerate(("glow", "hazard", "warn", "glow")):                                           # lamps
+    d.sphere(0.022, mat, center=(0.26 + i * 0.075, -0.30, 0.936), scale=(1, 1, 0.6), steps=8)
+d.lathe([(0.05, 0.93), (0.05, 0.945), (0.014, 0.95), (0.014, 1.04)], "chrome", center=(0.42, -0.16, 0), seg=12)   # joystick
+d.sphere(0.034, "rubber", center=(0.42, -0.16, 1.055), steps=10)
+d.lathe([(0.06, 0.93), (0.065, 0.95), (0.0, 0.95)], "hazard", center=(-0.58, -0.22, 0), seg=14)        # a dial
+slab(d, (-0.59, -0.24, 0.95), (-0.57, -0.18, 0.958), "steel_dark", chamfer=0.2)
+d.tilt(mark, "X", 12.0, (0, 0.06, 0.93))
+slab(d, (-0.78, 0.06, 0.86), (0.78, 0.40, 1.66), "steel_dark", chamfer=0.05)                           # screen bank
+for x0, x1 in ((-0.73, -0.27), (-0.23, 0.23), (0.27, 0.73)):
+    slab(d, (x0, 0.046, 1.02), (x1, 0.062, 1.56), "face", chamfer=0.05)
+    slab(d, (x0 + 0.025, 0.038, 1.045), (x1 - 0.025, 0.048, 1.535), "glow", chamfer=0.03)
+slab(d, (-0.82, -0.06, 1.66), (0.82, 0.42, 1.72), "steel", chamfer=0.16)                               # hood
+slab(d, (-0.80, -0.058, 1.61), (0.80, -0.03, 1.66), "hazard", chamfer=0.2)
+d.lathe([(0.0, 0.0), (0.07, 0.0), (0.07, 0.02)], "steel_dark", center=(0.60, 0.20, 1.72), seg=14)      # the room's own camera on top
+d.sphere(0.075, "face", center=(0.60, 0.20, 1.76), scale=(1, 1, 0.85), steps=10)
+d.sphere(0.018, "warn", center=(0.60, 0.135, 1.765), steps=6)
+for x in (-0.60, -0.48):                                                                               # cable trunks up the back
+    d.beam((x, 0.42, 0.10), (x, 0.42, 1.60), 0.07, 0.05, "rubber", up=(0, 1, 0), chamfer=0.4)
 d.build()
 export_glb(os.path.join(ART, "desk.glb"))
 

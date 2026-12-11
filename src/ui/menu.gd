@@ -317,7 +317,7 @@ func _page_play() -> Control:
 	top.add_child(where)
 	col.add_child(top)
 	_level_shot = TextureRect.new()
-	_level_shot.custom_minimum_size = Vector2(0, 132)
+	_level_shot.custom_minimum_size = Vector2(0, 104)
 	_level_shot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_level_shot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_level_shot.clip_contents = true

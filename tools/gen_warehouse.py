@@ -216,11 +216,11 @@ for i, x in enumerate((23.0, 25.0, 27.0, 29.0, 31.0)):
     model(f"Standby{i}", "kiosk", x, 28.8, 0.0, 180, parent="Props")
     solid(f"StandbySolid{i}", (x - 0.31, 28.6, 0), (x + 0.31, 29.05, 2.4))
 
-# the office: two desks, filing cabinets, a whiteboard
+# the control room: two camera consoles, parts cabinets, a whiteboard
 model("DeskA", "desk", -28.3, 19.3, 0.0, 180, parent="Props")
-solid("DeskASolid", (-29.1, 18.9, 0), (-27.5, 19.7, 0.76))
+solid("DeskASolid", (-29.1, 18.9, 0), (-27.5, 19.7, 1.70))
 model("DeskB", "desk", -34.9, 27.3, 0.0, 90, parent="Props")
-solid("DeskBSolid", (-35.3, 26.5, 0), (-34.5, 28.1, 0.76))
+solid("DeskBSolid", (-35.3, 26.5, 0), (-34.5, 28.1, 1.70))
 for i, y in enumerate((22.6, 23.25)):
     model(f"Cabinet{i}", "cabinet", -35.6, y, 0.0, -90, parent="Props")
 solid("CabinetSolid", (-35.9, 22.3, 0), (-35.3, 23.55, 1.32))
