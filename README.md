@@ -4,35 +4,31 @@ Godot 4.7 rebuild of Eye-Shot. Design source of truth: `../eyeshot/REBUILD_SPEC.
 
 ## Status
 
-Working and covered by automated tests (see docs/progress for screenshots):
+Playable on a LAN, covered by automated tests (`tests/`), not yet played by people.
 
-1. Skeleton, host/join, LAN discovery, version handshake, Windows + Mac exports.
-   (Still to prove by a human: the Mac build opening on a coworker Mac.)
-2. First-person controller, greybox test room, vision post-process pipeline:
-   bare-eye blur, squint, myopia, astigmatism, diplopia, glaucoma, dilation,
-   dazzle, afterimage, PRK starbursts, LASIK dry eye.
-3. The eyeball character (Blender script + toon shader + procedural animation).
-   Six weapons end to end: COMPLIANCE RIFLE (scoped bolt-action, marks the target through walls), OPTOMETRIST PENLIGHT (melee, backstab), GLAUC-O-MATIC (air-puff cone, glaucoma), CATER-RAT-TAT-TAT (spin-up gatling, cataract), STRABISMUS CANNON (rocket, splash, knockback, diplopia) and OPIA-GUN
-   (hitscan, body-part multipliers, eye-shots, ammo, reload ritual, recoil,
-   tracers, impact bursts, crosshair bloom). Health, armor, death, respawn.
-4. Vision aids: monocle (glasses) and contacts as pickups, PRK and LASIK
-   clinics, eye drops. The S1+ kiosk and the Snellen exam. Health pickups.
+- **Levels** (host picks one): THE WAREHOUSE, THE SCRAP YARD, THE ASSEMBLY LINE, THE DOCKS.
+  Each has things to use (E) or shoot: forklift, pallet trucks, extinguishers, breaker,
+  camera console, crates and cabinets, crane magnet, compactor, sliding gates, running
+  belts, welding arm, paint booth, freight lift, gantry crane, reefer fog.
+- **Guns** (13, each tied to an eye condition, each with a second trick on right mouse):
+  penlight, Opia-gun, Glauc-o-matic, Ishihara, astigmatism crossbow, dilator, gatling,
+  strabismus cannon, compliance rifle, macular beam, keratoconus, Detacher, Desiccator.
+  The FIELD GUIDE page in the menu lists them with a picture of each condition.
+- **Vision**: prescription per player, glasses and contacts as pickups, PRK and LASIK
+  stations, eye drops, the kiosk exam, 14 conditions in `data/conditions`.
+  Once a minute a 20/10 VISION prize appears mid-map.
+- **Modes**: SOLO or TEAMS (no friendly fire); one optional twist (LOW GRAVITY,
+  BARE EYES, ONE SHOT). Bots at three skill levels use guns, second tricks and props.
+- **Looks and sound**: robot characters, 16 hats, sprays, loot capsules, ragdolls, kill
+  cam. All sound is synthesised by `tools/gen_sounds.py` (no samples); nobody has
+  listened to it yet.
+- **Easter eggs** can be turned off in Settings.
 
-5. Bots on a navigation mesh (host picks count and difficulty), timed rounds,
-   scores, scoreboard (Tab), round results with awards, automatic next round.
-   Conjunctivitis contagion and floaters.
+Still to prove by a human: the Mac build opening on a coworker Mac; how any of it feels.
 
-Waiting on Henry: weapon roster (docs/ROSTER_PROPOSAL.md), end-of-round
-concept, art style verdict, Mac test on a coworker machine.
-
-Not started: sound, ragdolls, third-person held weapons, the remaining weapons,
-real levels (Warehouse, Scrap Yard, Eyeplex), vehicles, machines, KSAT, FETCH
-cart, loot, cosmetics, persistence, settings menu, map vote.
-
-Controls: WASD, Space (double jump), Shift sprint, Ctrl crouch and slide,
-LMB attack, R reload, 1/2/3 weapons, Q squint, E use kiosk, G drop aid, Esc menu.
-Test keys: F1 corrected vision on/off, F2 myopia, F3 astigmatism, F4 diplopia,
-F5 glaucoma, F6 dilation, F7 dazzle + afterimage, F8 clear conditions.
+Controls: WASD, Space (double jump), Shift sprint, Ctrl crouch and slide, LMB fire,
+RMB second trick or scope, R reload, 1/2/3 weapons, Q squint, E use, G drop aid,
+T spray, Tab scores, Esc menu.
 
 ## Layout
 

@@ -171,13 +171,27 @@ d.build()
 export_glb(os.path.join(ART, "desk.glb"))
 
 # ===================================================================== cabinet
+# A parts locker: two vented doors, a hasp, a stencil plate, feet. Opens toward +Y.
 reset()
 k = Part("Cabinet", (0, 0, 0))
-slab(k, (-0.24, -0.30, 0.0), (0.24, 0.30, 1.32), "steel", chamfer=0.06)
-for i in range(4):
-    z = 0.06 + i * 0.315
-    slab(k, (-0.21, 0.295, z), (0.21, 0.312, z + 0.28), "panel_rib", chamfer=0.06)
-    slab(k, (-0.07, 0.312, z + 0.19), (0.07, 0.326, z + 0.21), "chrome", chamfer=0.20)
+slab(k, (-0.24, -0.30, 0.06), (0.24, 0.30, 1.32), "steel", chamfer=0.06)
+for x in (-0.20, 0.20):
+    for y in (-0.26, 0.26):
+        slab(k, (x - 0.03, y - 0.03, 0.0), (x + 0.03, y + 0.03, 0.06), "steel_dark", chamfer=0.2)
+slab(k, (-0.25, -0.31, 1.30), (0.25, 0.31, 1.34), "steel_dark", chamfer=0.2)
+for x0, x1 in ((-0.215, -0.008), (0.008, 0.215)):
+    slab(k, (x0, 0.295, 0.12), (x1, 0.312, 1.26), "panel_rib", chamfer=0.05)
+    for z in (1.02, 1.07, 1.12, 1.17):                                   # vents near the top
+        slab(k, (x0 + 0.03, 0.311, z), (x1 - 0.03, 0.320, z + 0.022), "steel_dark", chamfer=0.25)
+    for z in (0.22, 0.27):
+        slab(k, (x0 + 0.03, 0.311, z), (x1 - 0.03, 0.320, z + 0.022), "steel_dark", chamfer=0.25)
+slab(k, (-0.05, 0.312, 0.66), (0.05, 0.330, 0.74), "chrome", chamfer=0.2)                   # hasp
+k.lathe([(0.0, 0.330), (0.022, 0.330), (0.022, 0.346), (0.0, 0.346)], "hazard", center=(0, 0, 0.70), axis="Y", seg=10)
+slab(k, (-0.19, 0.312, 0.84), (-0.03, 0.318, 0.94), "hazard", chamfer=0.1)                  # stencil plate
+slab(k, (-0.17, 0.318, 0.875), (-0.05, 0.321, 0.905), "steel_dark", chamfer=0.2)
+for z in (0.30, 1.10):                                                                      # hinges
+    for x in (-0.228, 0.228):
+        slab(k, (x - 0.012, 0.296, z), (x + 0.012, 0.322, z + 0.07), "chrome", chamfer=0.3)
 k.build()
 export_glb(os.path.join(ART, "cabinet.glb"))
 

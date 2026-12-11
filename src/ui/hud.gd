@@ -165,7 +165,8 @@ class Overlay extends Control:
 		var col: Color = waypoint[2]
 		var half := get_viewport_rect().size * 0.5
 		var local: Vector3 = camera.global_transform.basis.inverse() * (target - camera.global_position)
-		var at := camera.unproject_position(target) - half
+		# Dead level with the eye there is nothing to project (standing on the thing itself).
+		var at := (camera.unproject_position(target) - half) if absf(local.z) > 0.02 else Vector2.ZERO
 		var limit := half - Vector2(110.0, 90.0)
 		var off_screen := local.z > 0.0 or absf(at.x) > limit.x or absf(at.y) > limit.y
 		if off_screen:
@@ -538,6 +539,8 @@ func _process(delta: float) -> void:
 	_stamina_fill.bg_color = C_BAD if stamina < 25.0 else C_CYAN
 
 	var lines: PackedStringArray = game.vision.readout()
+	if game.clarity_left > 0.0 and lines.size() > 0:
+		lines[0] = "20/10 VISION   %ds   nothing takes hold" % ceili(game.clarity_left)
 	if game.vision.aid == &"contacts" and game.vision.wear_left <= 0.0 and game.alive:
 		show_notice("CORNEAL HYPOXIA — PRESS G TO REMOVE CONTACTS")
 	elif game.vision.aid == &"" and not game.vision.corrected and game.alive and _notice_left <= 0.0 and Net.twist() == "bare":
@@ -619,7 +622,10 @@ func _board_text() -> String:
 		return int(a["kills"]) > int(b["kills"]) or (int(a["kills"]) == int(b["kills"]) and int(a["deaths"]) < int(b["deaths"])))
 	var text := ""
 	if game.round_over:
-		text += "[center][font_size=30][color=#ffce5e]ROUND COMPLETE[/color][/font_size]\nnext round in %d[/center]\n\n" % ceili(game.round_left)
+		var then := "next round in %d" % ceili(game.round_left)
+		if game.results.has("next_level"):
+			then = "next: %s in %d" % [Net.LEVEL_TITLES.get(str(game.results["next_level"]), str(game.results["next_level"]).to_upper()), ceili(game.round_left)]
+		text += "[center][font_size=30][color=#ffce5e]ROUND COMPLETE[/color][/font_size]\n%s[/center]\n\n" % then
 	else:
 		text += "[center][font_size=20]%s[/font_size][/center]\n" % Net.server_name.to_upper()
 	text += "[table=5]"

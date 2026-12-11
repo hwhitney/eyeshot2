@@ -122,6 +122,14 @@ func _init() -> void:
 	OS.kill(team_server)
 	fails += _case("bots play a full round and the next one starts", exe, base + ["--solo", "--port=%d" % (PORT + 3), "--bots=3", "--round-seconds=25", "--probe=round"])
 	fails += _case("bots can see and kill the hosting player", exe, base + ["--solo", "--port=%d" % (PORT + 4), "--bots=4", "--bot-tier=hard", "--probe=hunted", "--at=0,0.1,0,0,0"])
+	# Second tricks added with the newer guns: the Desiccator's dash and the Detacher's mine.
+	fails += _case("the Desiccator's dash throws its owner forward", exe, base + ["--solo", "--port=%d" % (PORT + 7), "--probe=dash", "--hold=desiccator", "--auto-alt", "--at=0,0.1,0,0,0"])
+	fails += _case("a robot that walks up to a mine sets it off", exe, base + ["--solo", "--port=%d" % (PORT + 8), "--bots=2", "--bot-tier=hard", "--probe=mine", "--hold=detacher", "--auto-alt", "--at=0,0.1,0,0,-30"])
+	# Level rotation: when the round ends the whole session moves to the next level, robots and joined players with it.
+	var rot_server := OS.create_process(exe, base + ["--server", "--rotate", "--level=warehouse", "--bots=3", "--round-seconds=12", "--port=%d" % (PORT + 9)])
+	OS.delay_msec(2500)
+	fails += _case("a joined player is carried to the next level", exe, base + ["--join=127.0.0.1:%d" % (PORT + 9), "--expect=rotate", "--name=Tester"])
+	OS.kill(rot_server)
 	fails += _case("movement feel numbers", exe, base + ["--solo", "--port=%d" % (PORT + 1), "--probe=move"])
 	print("\nRESULT: %s" % ("ALL PASSED" if fails == 0 else "%d FAILED" % fails))
 	quit(fails)

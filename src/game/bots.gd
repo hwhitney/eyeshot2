@@ -170,6 +170,16 @@ func _think(b: Dictionary, s: Dictionary, delta: float, clock: float) -> void:
 	var their: Vector3 = server.last[target]["pos"]
 	var to_eye: Vector3 = their + Vector3(0, EYE, 0) - (b["pos"] + Vector3(0, EYE, 0))
 	var dist := to_eye.length()
+	# Nothing but a penlight and they are a long way off: go and get a gun rather than run at them.
+	if dist > 8.0 and not s["weapons"].has(int(WeaponDef.Slot.SIDEARM)) and not s["weapons"].has(int(WeaponDef.Slot.HEAVY)) \
+			and _nearest_gun_dist(b) < dist + 6.0:
+		b["spin"] = false
+		if not b.get("fetching", false):
+			b["fetching"] = true
+			b["repath_at"] = 0.0          # drop the path that led toward them
+		_roam(b, s, delta, clock)
+		return
+	b["fetching"] = false
 	var dir := to_eye / maxf(dist, 0.001)
 	_turn_toward(b, dir, delta)
 
@@ -216,6 +226,16 @@ func shove(id: int, push: Vector3) -> void:
 	for b: Dictionary in bots:
 		if b["id"] == id:
 			b["shove"] = Vector3(push.x, 0.0, push.z)
+
+
+## How far the nearest gun lying about is, as the crow flies (INF if there is none).
+func _nearest_gun_dist(b: Dictionary) -> float:
+	var best := INF
+	for pid: int in server.pickups:
+		var p: Dictionary = server.pickups[pid]
+		if Weapons.get_def(p["kind"]) != null:
+			best = minf(best, (p["pos"] as Vector3).distance_to(b["pos"]))
+	return best
 
 
 ## Picks the gun when it can fire (reloading it if needed); returns whether a gun is in hand and loaded.
@@ -311,6 +331,11 @@ func _choose_goal(b: Dictionary, s: Dictionary) -> Vector3:
 	var best := _nearest_pickup(b, want)
 	if best != Vector3.INF:
 		return best
+	# The prize, when it is up and not far.
+	if want.is_empty():
+		var prize := _nearest_pickup(b, [&"clarity"])
+		if prize != Vector3.INF and prize.distance_to(b["pos"]) < 30.0:
+			return prize
 	# Kitted out and healthy: a heavy gun is worth a short detour, not a trek.
 	if want.is_empty() and not s["weapons"].has(int(WeaponDef.Slot.HEAVY)):
 		var heavies: Array[StringName] = []

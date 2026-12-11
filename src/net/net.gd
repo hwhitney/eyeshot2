@@ -13,6 +13,7 @@ signal joined                    ## client: handshake accepted (also fires for a
 signal refused(reason: String)   ## client: server turned us away (version mismatch, full)
 signal left(reason: String)      ## session ended for any other reason
 signal roster_changed
+signal level_changed             ## everyone: the host moved the session to another level
 
 enum Mode { OFFLINE, SERVER, CLIENT }
 
@@ -39,7 +40,7 @@ const Cosmetics := preload("res://src/cosmetics/cosmetics.gd")
 ## peer id -> { "name": String, "head": String }
 var players: Dictionary = {}
 ## Host choices for the match. Set before hosting (menu or command line).
-var settings := {"bots": 0, "bot_tier": "easy", "round_seconds": 600, "conjunctivitis": true, "scope_sway": true, "level": "greybox", "playtest_dir": "", "mode": "solo", "twist": "none"}
+var settings := {"bots": 0, "bot_tier": "easy", "round_seconds": 600, "conjunctivitis": true, "scope_sway": true, "level": "greybox", "playtest_dir": "", "mode": "solo", "twist": "none", "rotate": false}
 
 var _pending: Dictionary = {}   # server: peer id -> seconds waited for _hello
 var _refusal := ""              # client: reason received just before the drop
@@ -110,6 +111,41 @@ func leave() -> void:
 
 ## Server only. Bots are roster entries with negative ids, so every peer shows
 ## them like any other player.
+const LEVEL_TITLES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE", "docks": "THE DOCKS"}
+
+# ---- level rotation ---------------------------------------------------------
+## The level after this one, in the order the menu lists them.
+func next_level() -> String:
+	var ids: Array = []
+	for id: String in LEVELS:
+		if id != "greybox":
+			ids.append(id)
+	return ids[(ids.find(level_id()) + 1) % ids.size()]
+
+
+## Host only: take the whole session to another level. The robots leave with
+## the old match; the new one brings its own.
+func change_level(id: String) -> void:
+	if not multiplayer.is_server() or not LEVELS.has(id):
+		return
+	for bot: int in players.keys():
+		if bot < 0:
+			players.erase(bot)
+	_send_roster()
+	_change_level.rpc(id)
+	_change_level(id)
+
+
+## Reliable, and on the same ordered channel as the match's own reliable
+## events, so nothing from the new match can reach a client before this does.
+@rpc("authority", "call_remote", "reliable")
+func _change_level(id: String) -> void:
+	if not LEVELS.has(id):
+		return
+	settings["level"] = id
+	level_changed.emit()
+
+
 # ---- twists: one optional rule change for the whole game, chosen by the host ----
 const TWISTS := {
 	"none": ["NO TWIST", ""],

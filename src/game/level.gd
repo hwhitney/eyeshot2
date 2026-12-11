@@ -16,6 +16,15 @@ func pickup_points() -> Array[Dictionary]:
 		for child in holder.get_children():
 			if child is Node3D:
 				out.append({"kind": StringName(str(child.name).get_slice("_", 0)), "pos": (child as Node3D).global_position})
+	# One prize worth fighting over in every real level: 20/10 vision, where the
+	# spawn point nearest the middle of the map is (a spot known to be open floor).
+	var spawns := spawn_points()
+	if spawns.size() >= 8:
+		var mid := spawns[0].origin
+		for x: Transform3D in spawns:
+			if Vector2(x.origin.x, x.origin.z).length() < Vector2(mid.x, mid.z).length():
+				mid = x.origin
+		out.append({"kind": &"clarity", "pos": mid - Vector3(0, 0.1, 0)})
 	return out
 
 

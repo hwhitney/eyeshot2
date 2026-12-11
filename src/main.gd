@@ -22,6 +22,7 @@ var _game: Node
 
 func _ready() -> void:
 	_args = Args.parse()
+	Net.level_changed.connect(_on_level_changed)
 	if _args.has("fake-version"):
 		BuildInfo.version = _args["fake-version"]
 	if _args.has("head"):
@@ -32,6 +33,8 @@ func _ready() -> void:
 		Net.local_name = _args["name"]
 	# Host settings from the command line: --bots=N --bot-tier=easy|medium|hard --round-seconds=N
 	Net.settings["bots"] = int(_args.get("bots", Net.settings["bots"]))
+	if _args.has("rotate"):
+		Net.settings["rotate"] = true
 	if _args.has("twist"):
 		Net.settings["twist"] = str(_args["twist"])
 	if _args.has("teams"):
@@ -92,6 +95,18 @@ func _start_game() -> void:
 		_menu.visible = false
 
 
+## The host moved the session to another level: swap the match for a fresh one
+## at once (the old node gives up the name "Game" now, so the wire paths match).
+func _on_level_changed() -> void:
+	if _game == null:
+		return
+	remove_child(_game)
+	_game.queue_free()
+	_game = null
+	_levels_seen += 1
+	_start_game()
+
+
 func _end_game() -> void:
 	if _game != null:
 		_game.queue_free()
@@ -125,7 +140,7 @@ func _run_join_test() -> void:
 	var target := Net.split_address(_args["join"])
 	Net.joined.connect(func() -> void:
 		print("AUTOTEST joined, roster=%d" % Net.players.size())
-		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink", "friendly"]:   # "stay": just play (screenshots)
+		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink", "friendly", "rotate"]:   # "stay": just play (screenshots)
 			_start_game()   # then _process watches for the outcome
 		else:
 			_finish(_expect == "accept"))
@@ -140,7 +155,7 @@ func _run_join_test() -> void:
 		print("AUTOTEST join error %s" % error_string(err))
 		_finish(false)
 		return
-	get_tree().create_timer(10.0).timeout.connect(func() -> void:
+	get_tree().create_timer(60.0 if _expect == "rotate" else 10.0).timeout.connect(func() -> void:
 		print("AUTOTEST timeout")
 		_finish(false))
 
@@ -154,6 +169,31 @@ func _process(_delta: float) -> void:
 			_game.stats["last_round_kills"], _game.remotes_with_state()])
 		_args.erase("probe")
 		_finish(_game.stats["last_round_kills"] >= 1 and _game.remotes_with_state() >= 3)
+	if _game != null and _args.get("probe", "") in ["dash", "mine"] and _game.local_player != null:
+		var probe: String = _args["probe"]
+		var at: Vector3 = _game.local_player.global_position
+		if _probe_msec == 0:
+			_probe_msec = Time.get_ticks_msec()
+			_probe_from = at
+		elif probe == "dash" and int(_game.stats.get("knocks", 0)) > 0 and at.distance_to(_probe_from) > 4.0:
+			print("AUTOTEST the dash carried us %.1f m" % at.distance_to(_probe_from))
+			_args.erase("probe")
+			_finish(true)
+		elif probe == "mine" and int(_game.stats["hits_dealt"]) > 0:
+			print("AUTOTEST a robot walked into the mine: %d hit(s), %d knocked out" % [_game.stats["hits_dealt"], _game.stats["kills"]])
+			_args.erase("probe")
+			_finish(true)
+		elif Time.get_ticks_msec() - _probe_msec > (12000 if probe == "dash" else 60000):
+			print("AUTOTEST %s: nothing happened (moved %.1f m, %d knocks, %d hits)" % [probe, at.distance_to(_probe_from), int(_game.stats.get("knocks", 0)), _game.stats["hits_dealt"]])
+			_args.erase("probe")
+			_finish(false)
+	if _game != null and (_args.get("probe", "") == "rotate" or _expect == "rotate") and _levels_seen >= 1 \
+			and _game.remotes_with_state() >= 2 and _game.local_player != null and _game.alive:
+		# The session moved to the next level and the match there is live: robots moving, us on our feet.
+		print("AUTOTEST now in %s after %d change(s), %d others moving" % [Net.level_id(), _levels_seen, _game.remotes_with_state()])
+		_args.erase("probe")
+		_expect = ""
+		_finish(Net.level_id() == "scrapyard")
 	if _game != null and _args.get("probe", "") == "hunted" and _game.stats["deaths"] > 0:
 		print("AUTOTEST bots found and killed the hosting player")
 		_args.erase("probe")
@@ -273,6 +313,9 @@ func _run_discover_test() -> void:
 
 
 var _friendly_from := 0
+var _levels_seen := 0
+var _probe_msec := 0
+var _probe_from := Vector3.ZERO
 var _perf_worst := 0.0
 var _perf_slow := 0
 var _perf_stall := 0

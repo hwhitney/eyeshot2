@@ -9,8 +9,8 @@ const ToonKit := preload("res://src/art/toon_kit.gd")
 const Weapons := preload("res://src/weapons/weapons.gd")
 const Pad := preload("res://art/levels/warehouse/pad.glb")
 const BeaconShader := preload("res://src/fx/beacon.gdshader")
-const COLORS := {&"glasses": Color("ffce5e"), &"contacts": Color("5eecff"), &"health": Color("5eff8f"), &"eyedrops": Color("9fd8ff")}
-const LABELS := {&"glasses": "GLASSES", &"contacts": "CONTACTS", &"health": "+8 HP", &"eyedrops": "EYE DROPS"}
+const COLORS := {&"glasses": Color("ffce5e"), &"contacts": Color("5eecff"), &"health": Color("5eff8f"), &"eyedrops": Color("9fd8ff"), &"clarity": Color("fff0b8")}
+const LABELS := {&"glasses": "GLASSES", &"contacts": "CONTACTS", &"health": "+8 HP", &"eyedrops": "EYE DROPS", &"clarity": "20/10 VISION"}
 const WEAPON_COLOR := Color("b89cff")
 const WEAPON_MODELS := {&"opiagun": "res://art/weapons/opiagun/opiagun.glb", &"tonometer": "res://art/weapons/tonometer/tonometer.glb",
 	&"gatling": "res://art/weapons/gatling/gatling.glb", &"cannon": "res://art/weapons/cannon/cannon.glb",
@@ -52,7 +52,7 @@ func _ready() -> void:
 	else:
 		# Modelled in tools/blender/build_pickups.py; the kit's material names are dressed here.
 		var model: Node3D = load("res://art/pickups/%s.glb" % kind).instantiate()
-		model.scale = Vector3.ONE * float({&"glasses": 0.95, &"contacts": 1.15, &"health": 1.25, &"eyedrops": 1.3}.get(kind, 1.0))
+		model.scale = Vector3.ONE * float({&"glasses": 0.95, &"contacts": 1.15, &"health": 1.25, &"eyedrops": 1.3, &"clarity": 1.5}.get(kind, 1.0))
 		model.position.y = float({&"contacts": -0.22, &"glasses": 0.05}.get(kind, 0.0))
 		_icon.add_child(model)
 		var mats := ToonKit.standard(color)
@@ -158,6 +158,12 @@ func _build_beacon(weapon_def: WeaponDef, color: Color, glow: ShaderMaterial) ->
 			_shaft(0.30, 0.46, 3.2, color, 0.30, 3)
 		&"eyedrops":
 			_shaft(0.09, 0.13, 4.5, color, 0.55, 2)
+		&"clarity":
+			# The prize: a broad bright column with a ring of posts, seen from anywhere.
+			_shaft(0.40, 0.60, 11.0, color, 0.70, 1)
+			for i in 6:
+				var post := _shaft(0.03, 0.045, 3.0, color, 0.9, 0)
+				post.position += Vector3(0.85, 0.0, 0.0).rotated(Vector3.UP, TAU * i / 6.0)
 		_:
 			_shaft(0.16, 0.40, 5.0, color, 0.24, 0)
 

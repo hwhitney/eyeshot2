@@ -9,7 +9,7 @@ extends SceneTree
 ## thing, and every deck.
 
 const SCENE := "res://levels/docks/docks.tscn"
-const AIDS: Array[String] = ["glasses", "contacts", "health", "eyedrops"]
+const AIDS: Array[String] = ["glasses", "contacts", "health", "eyedrops", "clarity"]
 
 var _fails := 0
 var _space: PhysicsDirectSpaceState3D

@@ -4,7 +4,7 @@ extends Node
 
 const GAME_ID := "eyeshot"
 ## Bump whenever the wire format changes in a way old builds cannot survive.
-const PROTOCOL := 3
+const PROTOCOL := 4
 
 ## Release version from project.godot. Tests may override it to fake a stale build.
 var version: String = ProjectSettings.get_setting("application/config/version", "0.0.0")

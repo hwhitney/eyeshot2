@@ -15,6 +15,11 @@ const MAX_HP := 20
 const RESPAWN_MS := 3000
 const PICKUP_RADIUS := 1.1
 const PICKUP_RESPAWN_MS := 20000
+## 20/10 vision: the one prize on each map. It is not there when the round
+## starts, lasts a short while, and is a long time coming back.
+const CLARITY_S := 12.0
+const CLARITY_FIRST_MS := 30000
+const CLARITY_RESPAWN_MS := 60000
 const HYPOXIA_TICK_MS := 333         ## 1 HP per tick = 3 HP/s
 const LENS_DAMAGE_PER_HP := 2        ## damage taken per point of lens durability
 const SWITCH_MS := 250
@@ -59,6 +64,7 @@ var contacts_safe_s := VisionState.CONTACTS_SAFE_S
 ## Test hook: multiplies how long surgery takes.
 var surgery_scale := 1.0
 var pink_after_s := 60.0
+var clarity_first_ms := CLARITY_FIRST_MS
 var pink_after_damage := 16
 
 var last: Dictionary = {}       # peer id -> { pos, yaw, pitch, flags, msec, speed }
@@ -98,12 +104,16 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 		var v := str(args["rx"]).split_floats(",")
 		_host_rx = [v[0], v[1] if v.size() > 1 else 0.0, int(v[2]) if v.size() > 2 else 180, v[3] if v.size() > 3 else 6.0]
 	pink_after_s = float(args.get("pink-after", pink_after_s))
+	clarity_first_ms = int(float(args.get("clarity-first", clarity_first_ms / 1000.0)) * 1000.0)
 	pink_after_damage = int(args.get("pink-damage", pink_after_damage))
 	round_seconds = float(Net.settings["round_seconds"])
 	round_ends_msec = Time.get_ticks_msec() + int(round_seconds * 1000.0)
 	props.setup(self, game, game.level.props())
 	for point: Dictionary in game.level.pickup_points():
 		if Net.twist() == "bare" and point["kind"] in [&"glasses", &"contacts"]:
+			continue
+		if point["kind"] == &"clarity":
+			_homes.append({"kind": point["kind"], "pos": point["pos"], "respawn_at": Time.get_ticks_msec() + clarity_first_ms})
 			continue
 		_homes.append({"kind": point["kind"], "pos": point["pos"], "respawn_at": 0})
 		_add_pickup(point["kind"], point["pos"], VisionState.GLASSES_LENS_HP, 0.0, _homes.size() - 1)
@@ -160,9 +170,16 @@ func _tick_round(now: int) -> void:
 		for id: int in players:
 			if not players[id]["exam"].is_empty():
 				_end_exam(id, players[id], 3)
-		game.broadcast(&"_ev_round", [1, RESULTS_MS / 1000.0, {"scores": scores, "awards": _awards()}])
+		var results := {"scores": scores, "awards": _awards()}
+		if bool(Net.settings.get("rotate", false)):
+			results["next_level"] = Net.next_level()
+		game.broadcast(&"_ev_round", [1, RESULTS_MS / 1000.0, results])
 	elif not round_active and now >= _next_round_msec:
-		_start_round(now)
+		if bool(Net.settings.get("rotate", false)):
+			_next_round_msec = now + 60000                 # once: this match is over
+			Net.change_level.call_deferred(Net.next_level())   # deferred: we are inside the old match's own tick
+		else:
+			_start_round(now)
 
 
 func _start_round(now: int) -> void:
@@ -173,7 +190,13 @@ func _start_round(now: int) -> void:
 	scores = {}
 	_left_scores = {}
 	for i in _homes.size():
-		if int(_homes[i]["respawn_at"]) > 0:
+		if _homes[i]["kind"] == &"clarity":
+			for pid: int in pickups.keys():
+				if int(pickups[pid]["home"]) == i:
+					pickups.erase(pid)
+					game.broadcast(&"_ev_pickup_remove", [pid])
+			_homes[i]["respawn_at"] = now + clarity_first_ms
+		elif int(_homes[i]["respawn_at"]) > 0:
 			_homes[i]["respawn_at"] = now          # everything is back on its mark
 	game.broadcast(&"_ev_round", [0, round_seconds, {}])
 	_tap("round", {"what": "started", "seconds": round_seconds})
@@ -390,6 +413,7 @@ func _respawn(id: int, s: Dictionary, now: int) -> void:
 	s["hp"] = MAX_HP
 	s["armor"] = 0
 	s["life_start"] = now
+	s["clear_until"] = 0
 	s["life_damage"] = 0
 	s["safe_until"] = now + SPAWN_SAFE_MS
 	game.send_to(id, &"_ev_vitals", [s["hp"], s["armor"]])
@@ -1004,6 +1028,8 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 	if attacker != 0:
 		score(victim)["soaked"] += amount
 		v["life_damage"] = int(v["life_damage"]) + amount
+	if Time.get_ticks_msec() < int(v.get("clear_until", 0)):
+		conditions = []       # 20/10 vision: nothing takes hold while it lasts
 	if not conditions.is_empty():
 		v["impaired_until"] = Time.get_ticks_msec() + 4000    # bots read this; see bots.gd
 	# Armor soaks external damage first. Self-inflicted harm (hypoxia) goes straight to health.
@@ -1270,7 +1296,7 @@ func _take_pickup(pid: int, now: int) -> void:
 	var p: Dictionary = pickups[pid]
 	_tap("pickup", {"kind": p["kind"], "pos": p["pos"]})
 	if int(p["home"]) >= 0:
-		_homes[p["home"]]["respawn_at"] = now + PICKUP_RESPAWN_MS
+		_homes[p["home"]]["respawn_at"] = now + (CLARITY_RESPAWN_MS if p["kind"] == &"clarity" else PICKUP_RESPAWN_MS)
 	pickups.erase(pid)
 	game.broadcast(&"_ev_pickup_remove", [pid])
 
@@ -1288,6 +1314,15 @@ func _try_pickups(id: int, s: Dictionary, pos: Vector3, now: int) -> void:
 				continue          # only useful to LASIK patients
 			_take_pickup(pid, now)
 			game.broadcast(&"_ev_aid", [id, &"lasik", 0, 0.0, &"drops"])
+			return
+		if kind == &"clarity":
+			if now - int(s["life_start"]) < 3000:
+				continue          # nobody is handed it for spawning on the spot
+			_take_pickup(pid, now)
+			s["clear_until"] = now + int(CLARITY_S * 1000.0)
+			game.broadcast(&"_ev_clarity", [id, CLARITY_S])
+			if Net.is_dedicated:
+				game._ev_clarity(id, CLARITY_S)
 			return
 		if kind == &"health":
 			if int(s["hp"]) >= MAX_HP:

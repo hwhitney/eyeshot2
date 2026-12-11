@@ -137,6 +137,8 @@ var _death_killer := 0
 var _death_clock := 0.0
 var _death_side := 0.0
 var _was_corrected := false
+## Seconds of 20/10 vision left (the prize pickup).
+var clarity_left := 0.0
 var _dev_lens := NAN
 var _dev_lens_on := false
 var _focus_held := false            # right mouse on a bolt weapon: the bolts cross farther out
@@ -207,6 +209,10 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	Sfx.ambience("")
+	if Net.roster_changed.is_connected(_sync_remotes):
+		Net.roster_changed.disconnect(_sync_remotes)      # a match that has been replaced must not hear the next one's roster
+	if Prefs.changed.is_connected(_apply_prefs):
+		Prefs.changed.disconnect(_apply_prefs)
 	if not Net.is_dedicated:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -628,7 +634,7 @@ func _update_alt(playing: bool) -> void:
 		if int(w["mag"]) < def.alt_cost:
 			if now > _empty_warned_msec:
 				_empty_warned_msec = now + 1500
-				hud.show_notice("NEEDS %d ROUNDS LOADED" % def.alt_cost)
+				hud.show_notice("NEEDS %d %s LOADED" % [def.alt_cost, "ROUND" if def.alt_cost == 1 else "ROUNDS"])
 			return
 		w["mag"] = 0 if def.alt == &"lance" else int(w["mag"]) - def.alt_cost      # predicted; _ev_ammo is the truth
 		viewmodel.set_ammo(w["mag"], def.magazine)
@@ -778,6 +784,12 @@ func _sync_remotes() -> void:
 
 
 func _process(_delta: float) -> void:
+	if clarity_left > 0.0:
+		clarity_left -= _delta
+		if clarity_left <= 0.0 or not alive:
+			clarity_left = 0.0
+			if vision != null and not _clean:
+				vision.corrected = false
 	_update_death_cam(_delta)
 	for r: Node3D in _remotes.values():
 		if not r.visible and r._has_state and r.alive:
@@ -930,6 +942,28 @@ func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _ev_scores(new_scores: Dictionary) -> void:
 	scores = new_scores
+
+
+## Somebody took the 20/10 prize. For them: perfect sight, nothing takes hold, and everyone outlined.
+@rpc("authority", "call_remote", "reliable")
+func _ev_clarity(id: int, seconds: float) -> void:
+	stats["clarity"] = int(stats.get("clarity", 0)) + 1
+	if Net.is_dedicated or local_player == null:
+		return
+	if id == multiplayer.get_unique_id():
+		clarity_left = seconds
+		vision.timers.clear()
+		vision.burns.clear()
+		vision.corrected = true
+		for other: int in _remotes:
+			if _remotes[other].alive:
+				_remotes[other].body.mark(seconds)
+		Sfx.play(&"exam_pass")
+		if hud != null:
+			hud.show_banner("20/10 VISION")
+	elif hud != null:
+		Sfx.play(&"banner", _seen_pos(id))
+		hud.show_notice("%s HAS 20/10 VISION — KEEP YOUR DISTANCE" % player_name(id).to_upper())
 
 
 @rpc("authority", "call_remote", "reliable")

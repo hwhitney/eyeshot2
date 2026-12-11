@@ -110,6 +110,24 @@ for k in range(8):                              # the bridge: a low arch
 p.build()
 export_glb(os.path.join(ART, "pickups", "glasses.glb"))
 
+# ------------------------------------------------------------------ 20/10 vision
+reset()
+p = Part("Clarity", (0, 0, 0))
+# A trial lens from an optometrist's case: a lens in a milled ring with a
+# handle tab, and a second, smaller one crossed behind it.
+for x, y, r, lean in ((0, 0, 0.19, 0), (0.02, 0.05, 0.14, 28)):
+    m = p.mark()
+    p.torus(r, 0.022, "chrome", center=(0, 0, 0), axis="Y", steps=10)
+    p.torus(r + 0.004, 0.008, "rubber", center=(0, 0.014, 0), axis="Y", steps=6)
+    p.lathe([(0, -0.012), (r * 0.7, -0.009), (r - 0.012, -0.003), (r - 0.012, 0.003), (r * 0.7, 0.009), (0, 0.012)], "glow", center=(0, 0, 0), axis="Y", seg=28)
+    p.beam((0, 0, r + 0.012), (0, 0, r + 0.105), 0.075, 0.014, "chrome", up=FWD, chamfer=0.3)
+    p.lathe([(0.016, -0.009), (0.016, 0.009)], "dark", center=(0, 0, r + 0.07), axis="Y", seg=10)
+    p.tilt(m, "Y", lean, (0, 0, 0))
+    for v in list(p.bm.verts)[m:]:
+        v.co += Vector((x, y, 0))
+p.build()
+export_glb(os.path.join(ART, "pickups", "clarity.glb"))
+
 # ------------------------------------------------------------------ the surgery station
 reset()
 st = Part("Station", (0, 0, 0))
