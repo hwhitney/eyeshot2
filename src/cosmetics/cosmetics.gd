@@ -28,6 +28,8 @@ const SPRAYS := {
 	"badge": ["EYEBOT BADGE", Rarity.COMMON, "eyebot_badge.png"], "diagram": ["SCAN KIOSK", Rarity.COMMON, "kiosk_diagram.png"],
 	"eyeshot": ["THE EYE-SHOT", Rarity.COMMON, "eyeshot.png"], "blink": ["BLINK", Rarity.COMMON, "blink.png"],
 	"hardware": ["HENRY NEEDS YOU", Rarity.COMMON, "staff/hardware.png"],
+	"tumbling": ["TUMBLING E", Rarity.COMMON, "tumbling.png"], "amsler": ["AMSLER GRID", Rarity.COMMON, "amsler.png"],
+	"landolt": ["LANDOLT C", Rarity.RARE, "landolt.png"], "plate": ["PLATE TWENTY", Rarity.EPIC, "plate.png"],
 	"twenty": ["20/20 OR NOTHING", Rarity.RARE, "twenty.png"], "handle": ["HANDLE WITH CAR", Rarity.RARE, "handle.png"],
 	"photo": ["S1+ IN PERSON", Rarity.RARE, "kiosk_photo.png"], "scangirl": ["SCAN IN PROGRESS", Rarity.RARE, "staff/scangirl.png"],
 	"engineer": ["THE ENGINEER", Rarity.EPIC, "staff/engineer.png"], "optician": ["THE OPTICIAN", Rarity.EPIC, "staff/optician.png"],

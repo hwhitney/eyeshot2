@@ -488,7 +488,7 @@ func _page_locker() -> Control:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	_spray_grid = GridContainer.new()
-	_spray_grid.columns = 7
+	_spray_grid.columns = 9
 	_spray_grid.add_theme_constant_override("h_separation", 5)
 	_spray_grid.add_theme_constant_override("v_separation", 5)
 	row.add_child(_spray_grid)
@@ -533,7 +533,7 @@ func _fill_locker() -> void:
 		var b := Button.new()
 		var mine: bool = Prefs.owned.has("spray:" + id)
 		var rarity := int(Cosmetics.SPRAYS[id][1])
-		b.custom_minimum_size = Vector2(54, 54)
+		b.custom_minimum_size = Vector2(41, 41)
 		b.icon = Cosmetics.spray_texture(id)
 		b.expand_icon = true
 		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
