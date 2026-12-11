@@ -479,7 +479,7 @@ func _page_locker() -> Control:
 	col.add_child(_dim_label("HATS"))
 	_hat_grid = GridContainer.new()
 	box.custom_minimum_size = Vector2(580, 0)
-	_hat_grid.columns = 4
+	_hat_grid.columns = 5
 	_hat_grid.add_theme_constant_override("h_separation", 6)
 	_hat_grid.add_theme_constant_override("v_separation", 6)
 	col.add_child(_hat_grid)
@@ -612,7 +612,7 @@ func _page_settings() -> Control:
 ## Every gun, what its second trick is, and the real condition it gives you.
 func _page_guide() -> Control:
 	var box := _panel()
-	box.custom_minimum_size = Vector2(640, 0)
+	box.custom_minimum_size = Vector2(580, 0)
 	var col: VBoxContainer = box.get_child(0)
 	col.add_child(_dim_label("THE GUNS AND WHAT THEY DO TO AN EYE"))
 	var scroll := ScrollContainer.new()
@@ -812,7 +812,7 @@ func _style_item(b: Button, chosen: bool, color: Color, mine: bool) -> void:
 	b.focus_mode = Control.FOCUS_NONE
 	b.clip_text = true
 	if b.icon == null:
-		b.custom_minimum_size = Vector2(128, 30)
+		b.custom_minimum_size = Vector2(102, 30)
 
 
 func _style_button(b: Button, primary: bool) -> void:

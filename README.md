@@ -21,7 +21,7 @@ Playable on a LAN, covered by automated tests (`tests/`), not yet played by peop
 - **Modes**: SOLO or TEAMS (no friendly fire); one optional twist (LOW GRAVITY,
   BARE EYES, ONE SHOT); the host can have the session move to the next level after
   each round (`--rotate`). Bots at three skill levels use guns, second tricks and props.
-- **Looks and sound**: robot characters, 16 hats, sprays, loot capsules, ragdolls, kill
+- **Looks and sound**: robot characters, 22 hats, sprays, loot capsules, ragdolls, kill
   cam, a round-end camera on the top scorer, a per-machine service record in the Locker. All sound is synthesised by `tools/gen_sounds.py` (no samples); nobody has
   listened to it yet.
 - **Easter eggs** can be turned off in Settings.

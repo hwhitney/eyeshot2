@@ -12,10 +12,13 @@ const RARITY_WEIGHTS: Array[int] = [60, 28, 10, 2]
 const HATS := {
 	"cap": ["BASEBALL CAP", Rarity.COMMON], "beanie": ["BEANIE", Rarity.COMMON], "party": ["PARTY HAT", Rarity.COMMON],
 	"hardhat": ["HARD HAT", Rarity.COMMON], "chef": ["CHEF'S TOQUE", Rarity.COMMON], "headmirror": ["HEAD MIRROR", Rarity.COMMON],
-	"tophat": ["TOP HAT", Rarity.RARE], "cowboy": ["COWBOY HAT", Rarity.RARE], "propeller": ["PROPELLER BEANIE", Rarity.RARE],
-	"viking": ["VIKING HELMET", Rarity.RARE], "eyeshade": ["OPTICIAN'S EYESHADE", Rarity.RARE],
-	"wizard": ["WIZARD HAT", Rarity.EPIC], "antlers": ["ANTLERS", Rarity.EPIC],
+	"cone": ["TRAFFIC CONE", Rarity.COMMON], "mortarboard": ["MORTARBOARD", Rarity.COMMON],
+	"tophat": ["TOP HAT", Rarity.RARE], "cowboy": ["COWBOY HAT", Rarity.RARE], "propeller": ["PROPELLER CAP", Rarity.RARE],
+	"viking": ["VIKING HELMET", Rarity.RARE], "eyeshade": ["EYESHADE", Rarity.RARE],
+	"goggles": ["GOGGLES", Rarity.RARE], "sombrero": ["SOMBRERO", Rarity.RARE],
+	"wizard": ["WIZARD HAT", Rarity.EPIC], "antlers": ["ANTLERS", Rarity.EPIC], "egg": ["FRIED EGG", Rarity.EPIC],
 	"crown": ["CROWN", Rarity.LEGENDARY], "halo": ["HALO", Rarity.LEGENDARY], "phoropter": ["PHOROPTER", Rarity.LEGENDARY],
+	"thirdeye": ["THIRD EYE", Rarity.LEGENDARY],
 }
 ## id -> [name, rarity, file under res://art/sprays/]. Those under staff/ are
 ## pictures of people at the company: kept out of the public source, and simply

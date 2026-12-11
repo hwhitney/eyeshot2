@@ -170,4 +170,59 @@ for sx in (-1, 1):
         h.sphere(0.018, "chrome", center=(c[0] + sx * math.cos(a) * 0.105, c[1], c[2] + math.sin(a) * 0.105), scale=(1, 1.4, 1), steps=8)
 h.build()
 
+# --- traffic cone: square foot, orange cone, one white band
+h = hat("cone")
+h.lathe([(0, 0.0), (1.414, 0.0), (1.414, 0.016), (0, 0.016)], "rubber", sx=R * 0.95, sy=R * 0.95, **BOX)
+h.lathe([(R * 0.80, 0.016), (R * 0.78, 0.03), (0.035, 0.42), (0.022, 0.44), (0, 0.44)], "rubber")
+h.lathe([(0.121, 0.16), (0.124, 0.165), (0.092, 0.255), (0.089, 0.26)], "enamel")
+h.build()
+
+# --- mortarboard: skullcap, a square board, a gold button and tassel
+h = hat("mortarboard")
+h.lathe([(R, 0.0), (R * 0.98, 0.05), (R * 0.70, 0.09), (0, 0.10)], "dark")
+h.lathe([(0, 0.098), (1.414, 0.098), (1.414, 0.114), (0, 0.114)], "dark", sx=0.19, sy=0.19, seg=4, phase=0.0)
+h.sphere(0.02, "hazard", center=(0, 0, 0.118), scale=(1, 1, 0.5), steps=8)
+h.lathe([(0.0045, 0.0), (0.0045, 0.255)], "hazard", center=(0, 0, 0.119), axis="X", seg=6)
+h.lathe([(0.0045, 0.03), (0.0045, 0.119)], "hazard", center=(0.255, 0, 0), seg=6)
+h.sphere(0.02, "hazard", center=(0.255, 0, 0.02), scale=(1, 1, 1.9), steps=8)
+h.build()
+
+# --- safety goggles, pushed up on the brow
+h = hat("goggles")
+h.torus(R * 1.0, 0.013, "dark", center=(0, 0, 0.03))
+for sx in (-1, 1):
+    c = (sx * 0.072, R * 0.99, 0.05)
+    h.lathe([(0, -0.02), (0.058, -0.02), (0.064, -0.008), (0.064, 0.022), (0.054, 0.032), (0, 0.032)], "rubber", center=c, axis="Y")
+    h.sphere(0.047, "glow", center=(c[0], c[1] + 0.030, c[2]), scale=(1, 0.28, 1), steps=10)
+h.lathe([(0, -0.012), (1.414, -0.012), (1.414, 0.012), (0, 0.012)], "rubber", center=(0, R * 0.99, 0.05), axis="X", sx=0.012, sy=0.016, **BOX)
+h.build()
+
+# --- sombrero: a tall crown, a wide brim turned up at the edge, bobbles round it
+h = hat("sombrero")
+h.lathe([(R * 1.86, 0.062), (R * 1.92, 0.05), (R * 1.84, 0.028), (R * 1.45, 0.004), (R * 1.0, 0.0), (R * 0.96, 0.10), (R * 0.72, 0.21), (R * 0.36, 0.255), (0, 0.262)], "timber")
+h.torus(R * 0.99, 0.014, "warn", center=(0, 0, 0.022))
+for k in range(12):
+    a = k * math.pi / 6
+    h.sphere(0.017, ("warn", "blue", "hazard")[k % 3], center=(math.cos(a) * R * 1.9, math.sin(a) * R * 1.9, 0.040), steps=8)
+h.build()
+
+# --- fried egg: looks up at the ceiling like one more eye
+h = hat("egg")
+for (x, y, r) in ((0, 0.01, 0.235), (0.13, 0.06, 0.12), (-0.12, -0.07, 0.13), (-0.05, 0.14, 0.10), (0.09, -0.13, 0.10)):
+    h.sphere(r, "enamel", center=(x, y, 0.012), scale=(1, 1, 0.10), steps=14)
+h.sphere(0.082, "hazard", center=(0.02, 0.03, 0.035), scale=(1, 1, 0.62), steps=14)
+h.sphere(0.018, "enamel", center=(-0.012, 0.06, 0.078), scale=(1, 1, 0.4), steps=8)
+h.build()
+
+# --- third eye: a spare eyeball on a spring
+h = hat("thirdeye")
+h.lathe([(0.05, 0.0), (0.045, 0.012), (0, 0.014)], "dark")
+for k in range(6):
+    h.torus(0.026, 0.0075, "chrome", center=(0, 0, 0.022 + k * 0.022))
+h.sphere(0.088, "sclera", center=(0, 0, 0.225))
+h.sphere(0.050, "iris", center=(0, 0.064, 0.232), scale=(1, 0.42, 1), steps=12)
+h.sphere(0.026, "dark", center=(0, 0.082, 0.234), scale=(1, 0.42, 1), steps=10)
+h.sphere(0.009, "enamel", center=(-0.014, 0.090, 0.248), steps=6)
+h.build()
+
 export_glb(OUT)
