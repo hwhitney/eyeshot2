@@ -134,6 +134,11 @@ func _init() -> void:
 	OS.delay_msec(2500)
 	fails += _case("a joined player is carried to the next level", exe, base + ["--join=127.0.0.1:%d" % (PORT + 9), "--expect=rotate", "--name=Tester"])
 	OS.kill(rot_server)
+	# OUTBREAK: one robot is given pink eye and it spreads; a joined player's roster follows the sides as they change.
+	var out_server := OS.create_process(exe, base + ["--server", "--mode=outbreak", "--level=warehouse", "--bots=6", "--round-seconds=300", "--port=%d" % (PORT + 11)])
+	OS.delay_msec(2500)
+	fails += _case("pink eye spreads in an outbreak", exe, base + ["--join=127.0.0.1:%d" % (PORT + 11), "--expect=outbreak", "--name=Tester"])
+	OS.kill(out_server)
 	fails += _case("movement feel numbers", exe, base + ["--solo", "--port=%d" % (PORT + 1), "--probe=move"])
 	print("\nRESULT: %s" % ("ALL PASSED" if fails == 0 else "%d FAILED" % fails))
 	quit(fails)

@@ -145,7 +145,7 @@ func _run_join_test() -> void:
 	var target := Net.split_address(_args["join"])
 	Net.joined.connect(func() -> void:
 		print("AUTOTEST joined, roster=%d" % Net.players.size())
-		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink", "friendly", "rotate"]:   # "stay": just play (screenshots)
+		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink", "friendly", "rotate", "outbreak"]:   # "stay": just play (screenshots)
 			_start_game()   # then _process watches for the outcome
 		else:
 			_finish(_expect == "accept"))
@@ -160,7 +160,7 @@ func _run_join_test() -> void:
 		print("AUTOTEST join error %s" % error_string(err))
 		_finish(false)
 		return
-	get_tree().create_timer(60.0 if _expect == "rotate" else 10.0).timeout.connect(func() -> void:
+	get_tree().create_timer(60.0 if _expect in ["rotate", "outbreak"] else 10.0).timeout.connect(func() -> void:
 		print("AUTOTEST timeout")
 		_finish(false))
 
@@ -215,6 +215,16 @@ func _process(_delta: float) -> void:
 		_expect = ""
 		# Linger so the other client gets to see us too.
 		get_tree().create_timer(1.5).timeout.connect(_finish.bind(true))
+	elif _expect == "outbreak":
+		# Seen from a joined machine: the sides change mid-round, patient zero and then at least one more.
+		var pink := 0
+		for id: int in Net.players:
+			if Net.team_of(id) == 1:
+				pink += 1
+		if Net.outbreak() and pink >= 2:
+			print("AUTOTEST outbreak: %d of %d have pink eye" % [pink, Net.players.size()])
+			_expect = ""
+			_finish(true)
 	elif _expect == "friendly":
 		# Six seconds of stabbing a team-mate from behind: nothing may land.
 		if _friendly_from == 0:
