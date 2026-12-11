@@ -123,7 +123,7 @@ func _run_join_test() -> void:
 	var target := Net.split_address(_args["join"])
 	Net.joined.connect(func() -> void:
 		print("AUTOTEST joined, roster=%d" % Net.players.size())
-		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink"]:   # "stay": just play (screenshots)
+		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink", "friendly"]:   # "stay": just play (screenshots)
 			_start_game()   # then _process watches for the outcome
 		else:
 			_finish(_expect == "accept"))
@@ -163,6 +163,14 @@ func _process(_delta: float) -> void:
 		_expect = ""
 		# Linger so the other client gets to see us too.
 		get_tree().create_timer(1.5).timeout.connect(_finish.bind(true))
+	elif _expect == "friendly":
+		# Six seconds of stabbing a team-mate from behind: nothing may land.
+		if _friendly_from == 0:
+			_friendly_from = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - _friendly_from > 6000:
+			print("AUTOTEST team-mate took %d hit(s); we are team %d of a roster of %d" % [_game.stats["hits_dealt"], Net.team_of(multiplayer.get_unique_id()), Net.players.size()])
+			_expect = ""
+			_finish(_game.stats["hits_dealt"] == 0 and _game.stats["kills"] == 0 and Net.team_of(multiplayer.get_unique_id()) == 0)
 	elif (_expect == "melee" or _expect == "backstab") and _game.stats["kills"] > 0 and _game.stats["respawns"] > 0:
 		var hits: int = _game.stats["hits_dealt"]
 		print("AUTOTEST killed in %d hit(s), victim respawned" % hits)
@@ -262,6 +270,7 @@ func _run_discover_test() -> void:
 		_finish(false))
 
 
+var _friendly_from := 0
 var _perf_worst := 0.0
 var _perf_slow := 0
 var _perf_stall := 0

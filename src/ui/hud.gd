@@ -626,6 +626,8 @@ func _board_text() -> String:
 	for i in rows.size():
 		var r: Dictionary = rows[i]
 		var colour := "#ffce5e" if (i == 0 and game.round_over) else "#e9e4f7"
+		if Net.teams_on():
+			colour = "#b9a6ff" if int(r.get("team", 0)) == 0 else "#ffb469"
 		text += "[cell][color=%s]%s    [/color][/cell][cell]%d[/cell][cell]%d[/cell][cell]%d[/cell][cell]%d[/cell]" % [
 			colour, r["name"], r["kills"], r["deaths"], r["eyeshots"], r["exams"]]
 	text += "[/table]"

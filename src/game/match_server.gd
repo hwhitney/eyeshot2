@@ -135,6 +135,7 @@ func score(id: int) -> Dictionary:
 			_left_scores.erase(who)
 		else:
 			scores[id] = {"name": who, "kills": 0, "deaths": 0, "eyeshots": 0, "exams": 0, "soaked": 0}
+	scores[id]["team"] = maxi(Net.team_of(id), 0)
 	return scores[id]
 
 
