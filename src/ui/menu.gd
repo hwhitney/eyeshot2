@@ -50,6 +50,9 @@ var _tip: Label
 var _clock := 0.0
 const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE", "docks": "THE DOCKS", "railyard": "THE RAIL YARD"}
 const ROUNDS := [300, 600, 900]
+const MODE_BLURBS: Array[String] = ["", "Violet against amber. No friendly fire.",
+	"Pink eye spreads by knock-out, or four seconds at arm's length. The pink-eyed carry only a penlight."]
+
 const TIPS: Array[String] = [
 	"You spawn with your own prescription. Find glasses or contacts that match it.",
 	"Right mouse is every gun's second trick. Read the card, bottom right.",
@@ -298,7 +301,7 @@ func _build() -> void:
 	add_child(ver)
 	_show_page("play")
 	_next_tip()
-	_tip.visible = _page != "locker"
+	_tip.visible = not (_page in ["locker", "guide"]) and not (_page == "play" and _twist_blurb != null and _twist_blurb.visible)
 
 
 func _page_play() -> Control:
@@ -404,9 +407,19 @@ func _page_play() -> Control:
 	_twist_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_twist_blurb.visible = false
 	col.add_child(_twist_blurb)
-	_twist.item_selected.connect(func(i: int) -> void:
-		_twist_blurb.text = str(Net.TWISTS[Net.TWISTS.keys()[i]][1])
-		_twist_blurb.visible = _twist_blurb.text != "")
+	# One line under the row for whichever of sides and twist is not the plain choice.
+	var explain := func(_i: int) -> void:
+		var lines := PackedStringArray()
+		if _mode.selected > 0:
+			lines.append(MODE_BLURBS[_mode.selected])
+		var twist_text := str(Net.TWISTS[Net.TWISTS.keys()[_twist.selected]][1])
+		if twist_text != "":
+			lines.append(twist_text)
+		_twist_blurb.text = "\n".join(lines)
+		_twist_blurb.visible = not lines.is_empty()
+		_tip.visible = _page == "play" and lines.is_empty()       # the panel grows down over it
+	_twist.item_selected.connect(explain)
+	_mode.item_selected.connect(explain)
 
 	_host_btn = Button.new()
 	_host_btn.text = "HOST A GAME"
