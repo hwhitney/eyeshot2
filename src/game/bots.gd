@@ -120,6 +120,9 @@ func tick(delta: float) -> void:
 			b["target"] = 0
 		if server.round_active:
 			_think(b, s, delta, clock)
+		var ride: Vector3 = server.props.carry(b["pos"])         # standing on a conveyor
+		if ride != Vector3.ZERO:
+			b["pos"] = NavigationServer3D.map_get_closest_point(_map, b["pos"] + ride * delta)
 		b["feet"] = _ground(b["pos"])
 		server.accept_state(b["id"], b["feet"], b["yaw"], b["pitch"], 64 if b.get("spin", false) else 0, true)
 	_send_accum += delta
@@ -190,6 +193,18 @@ func _think(b: Dictionary, s: Dictionary, delta: float, clock: float) -> void:
 
 	# Fire once the reaction delay has passed and the muzzle is roughly on them.
 	var facing := Vector3.FORWARD.rotated(Vector3.RIGHT, b["pitch"]).rotated(Vector3.UP, b["yaw"])
+	# Now and then, the gun's second trick, when the moment suits it.
+	if gun and facing.dot(dir) > 0.95 and float(b["seen_for"]) >= float(tier["react"]) and randf() < delta * 0.45:
+		var trick: StringName = server._held_def(s).alt
+		var suits := false
+		match trick:
+			&"plate": suits = int(s["hp"]) < 12 and dist > 5.0
+			&"mine": suits = dist > 6.0
+			&"dash": suits = dist > 7.0 and dist < 15.0
+			&"flash": suits = dist < 9.0
+			&"kick", &"airblast": suits = dist < 4.0
+		if suits:
+			server.request_alt(id, facing)
 	if float(b["seen_for"]) >= float(tier["react"]) and facing.dot(dir) > 0.985 and ((gun and dist < reach and not (server._held_def(s).fire_mode == &"rocket" and dist < 5.0)) or dist < MELEE_REACH + 0.4):
 		var aim := Vector3.FORWARD.rotated(Vector3.RIGHT, float(b["pitch"]) + randfn(0.0, noise * 0.5)) \
 			.rotated(Vector3.UP, float(b["yaw"]) + randfn(0.0, noise * 0.5))
