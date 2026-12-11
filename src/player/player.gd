@@ -143,7 +143,7 @@ func _physics_process(delta: float) -> void:
 		_air_jumps = 1
 	else:
 		_coyote = maxf(0.0, _coyote - delta)
-		velocity.y -= (GRAVITY_RISE if velocity.y > 0.0 else GRAVITY_FALL) * delta
+		velocity.y -= (GRAVITY_RISE if velocity.y > 0.0 else GRAVITY_FALL) * delta * (0.34 if Net.twist() == "moon" else 1.0)
 	_jump_buffer = maxf(0.0, _jump_buffer - delta)
 	if active and Input.is_action_just_pressed(&"jump"):
 		_jump_buffer = JUMP_BUFFER_S

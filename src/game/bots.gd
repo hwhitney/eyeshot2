@@ -300,7 +300,7 @@ func _choose_goal(b: Dictionary, s: Dictionary) -> Vector3:
 		if told != Vector3.INF:
 			return told
 	var want: Array[StringName] = []
-	if s["aid"] == &"":
+	if s["aid"] == &"" and Net.twist() != "bare":
 		want = AIDS
 	elif not s["weapons"].has(int(WeaponDef.Slot.SIDEARM)):
 		for w in Weapons.ALL:

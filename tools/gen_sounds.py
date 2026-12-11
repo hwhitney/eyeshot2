@@ -145,14 +145,14 @@ save("pickup_gun", mix((env(noise(0.03, high=1800), decay=8), 0.6), (env(tone(0.
 save("loot", mix(*[(env(tone(0.22, note(s, 880)), decay=5), 0.4, 0.07 * k) for k, s in enumerate((0, 4, 7, 12, 16))]))
 save("banner", mix((env(tone(0.30, note(0, 330), shape="saw"), decay=4), 0.3), (env(tone(0.30, note(7, 330), shape="saw"), decay=4), 0.3), (env(tone(0.40, note(12, 330)), decay=4), 0.5, 0.08)))
 save("exam_pass", mix(*[(env(tone(0.30, note(s, 523.25)), decay=4), 0.45, 0.10 * k) for k, s in enumerate((0, 4, 7, 12))]))
-save("exam_fail", mix((env(tone(0.32, 150, 140, "square"), decay=2.5), 0.5), (env(tone(0.32, 158, 148, "square"), decay=2.5), 0.5)))
+save("exam_fail", mix((env(tone(0.32, 150, 140, "square"), decay=2.5), 0.5), (env(tone(0.32, 158, 148, "square"), decay=2.5), 0.5)), peak=0.55)
 save("exam_letter", env(tone(0.06, note(12)), decay=5))
 save("round_end", mix(*[(env(tone(0.5, note(s, 392)), decay=3), 0.4, 0.16 * k) for k, s in enumerate((0, 5, 9, 12))]))
 
 # ------------------------------------------------------------------ the place
 save("hiss", env(noise(1.3, low=7000, high=2200), attack=0.05, decay=3.0))
 save("clunk", mix((env(tone(0.22, 85, 45), decay=6), 1.0), (env(noise(0.05, low=2500), decay=8), 0.7), (env(tone(0.35, 1180), decay=7), 0.12), (env(tone(0.35, 1730), decay=8), 0.08)))
-save("alarm", mix(*[(env(tone(0.16, 880, shape="square"), attack=0.005, decay=1.2), 0.5, 0.26 * k) for k in range(3)]))
+save("alarm", mix(*[(env(tone(0.16, 880, shape="square"), attack=0.005, decay=1.2), 0.5, 0.26 * k) for k in range(3)]), peak=0.4)
 save("motor", mix((env(tone(1.2, 60, 95, "saw"), attack=0.15, decay=1.2), 0.5), (env(noise(1.2, low=500), attack=0.15, decay=1.5), 0.6)))
 save("spray", env(noise(0.32, low=8000, high=3000), attack=0.02, decay=2.5))
 save("lights_out", mix((env(tone(0.9, 120, 30, "saw"), decay=3), 0.6), (env(noise(0.06, low=2000), decay=8), 0.8)))

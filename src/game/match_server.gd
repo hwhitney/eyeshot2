@@ -103,6 +103,8 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 	round_ends_msec = Time.get_ticks_msec() + int(round_seconds * 1000.0)
 	props.setup(self, game, game.level.props())
 	for point: Dictionary in game.level.pickup_points():
+		if Net.twist() == "bare" and point["kind"] in [&"glasses", &"contacts"]:
+			continue
 		_homes.append({"kind": point["kind"], "pos": point["pos"], "respawn_at": 0})
 		_add_pickup(point["kind"], point["pos"], VisionState.GLASSES_LENS_HP, 0.0, _homes.size() - 1)
 
@@ -996,6 +998,9 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 		return            # just back on their feet
 	if Net.same_team(attacker, victim):
 		return            # no friendly fire: not damage, not conditions
+	if Net.twist() == "oneshot" and attacker != 0 and attacker != victim:
+		amount = 99
+		v["armor"] = 0
 	if attacker != 0:
 		score(victim)["soaked"] += amount
 		v["life_damage"] = int(v["life_damage"]) + amount

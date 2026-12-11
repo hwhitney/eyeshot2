@@ -540,6 +540,8 @@ func _process(delta: float) -> void:
 	var lines: PackedStringArray = game.vision.readout()
 	if game.vision.aid == &"contacts" and game.vision.wear_left <= 0.0 and game.alive:
 		show_notice("CORNEAL HYPOXIA — PRESS G TO REMOVE CONTACTS")
+	elif game.vision.aid == &"" and not game.vision.corrected and game.alive and _notice_left <= 0.0 and Net.twist() == "bare":
+		show_notice("BARE EYES — NO GLASSES OR CONTACTS THIS GAME. HOLD SQUINT, OR FIND THE SURGERY PAD")
 	elif game.vision.aid == &"" and not game.vision.corrected and game.alive and _notice_left <= 0.0:
 		# Teach the core loop in-world: you spawn blind, go and find an aid.
 		show_notice("UNCORRECTED VISION — FOLLOW THE MARKER TO GLASSES OR CONTACTS")
@@ -600,7 +602,7 @@ func _process(delta: float) -> void:
 	for id: int in ids:
 		var side := ("  " + Net.TEAM_NAMES[Net.team_of(id)].left(1)) if Net.team_of(id) >= 0 else ""
 		names.append(str(Net.players[id]["name"]) + ("  (host)" if id == 1 else "") + side)
-	_roster.text = "%s\n%s" % [Net.server_name.to_upper(), "\n".join(names)]
+	_roster.text = "%s\n%s%s" % [Net.server_name.to_upper(), (str(Net.TWISTS[Net.twist()][0]) + "\n") if Net.twist() != "none" else "", "\n".join(names)]
 
 	var feed := PackedStringArray()
 	for line: Array in _feed_lines:

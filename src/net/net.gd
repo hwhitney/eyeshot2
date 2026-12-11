@@ -38,7 +38,7 @@ const Cosmetics := preload("res://src/cosmetics/cosmetics.gd")
 ## peer id -> { "name": String, "head": String }
 var players: Dictionary = {}
 ## Host choices for the match. Set before hosting (menu or command line).
-var settings := {"bots": 0, "bot_tier": "easy", "round_seconds": 600, "conjunctivitis": true, "scope_sway": true, "level": "greybox", "playtest_dir": "", "mode": "solo"}
+var settings := {"bots": 0, "bot_tier": "easy", "round_seconds": 600, "conjunctivitis": true, "scope_sway": true, "level": "greybox", "playtest_dir": "", "mode": "solo", "twist": "none"}
 
 var _pending: Dictionary = {}   # server: peer id -> seconds waited for _hello
 var _refusal := ""              # client: reason received just before the drop
@@ -109,6 +109,19 @@ func leave() -> void:
 
 ## Server only. Bots are roster entries with negative ids, so every peer shows
 ## them like any other player.
+# ---- twists: one optional rule change for the whole game, chosen by the host ----
+const TWISTS := {
+	"none": ["NO TWIST", ""],
+	"moon": ["LOW GRAVITY", "Everyone jumps three times as high and floats down."],
+	"bare": ["BARE EYES", "No glasses or contacts anywhere. Squint, get surgery, or cope."],
+	"oneshot": ["ONE SHOT", "Anything that hits knocks out. Vision is all that keeps you alive."],
+}
+
+func twist() -> String:
+	var id := str(settings.get("twist", "none"))
+	return id if TWISTS.has(id) else "none"
+
+
 # ---- teams ---------------------------------------------------------------
 const TEAM_NAMES: Array[String] = ["VIOLET", "AMBER"]
 const TEAM_COLORS: Array[Color] = [Color("5736d9"), Color("ff9a3a")]
@@ -212,7 +225,7 @@ func _hello(info: Dictionary) -> void:
 		"hat": Cosmetics.clean_hat(str(info.get("hat", "")))}
 	print("[net] %s joined as peer %d" % [players[id]["name"], id])
 	_welcome.rpc_id(id, {"players": players, "server_name": server_name, "version": BuildInfo.version,
-		"scope_sway": bool(settings.get("scope_sway", true)), "level": level_id(), "mode": str(settings.get("mode", "solo"))})
+		"scope_sway": bool(settings.get("scope_sway", true)), "level": level_id(), "mode": str(settings.get("mode", "solo")), "twist": twist()})
 	_send_roster(id)
 	roster_changed.emit()
 
@@ -224,6 +237,7 @@ func _welcome(info: Dictionary) -> void:
 	settings["scope_sway"] = bool(info.get("scope_sway", true))     # the host decides
 	settings["level"] = str(info.get("level", "greybox"))
 	settings["mode"] = str(info.get("mode", "solo"))
+	settings["twist"] = str(info.get("twist", "none"))
 	_accepted = true
 	joined.emit()
 	roster_changed.emit()

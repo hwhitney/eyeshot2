@@ -31,6 +31,8 @@ var _join_btn: Button
 var _level: OptionButton
 var _round: OptionButton
 var _mode: OptionButton
+var _twist: OptionButton
+var _twist_blurb: Label
 var _level_shot: TextureRect
 var _level_blurb: Label
 var _pages: Dictionary = {}        # name -> Control
@@ -82,6 +84,7 @@ func _on_host_pressed() -> void:
 	Net.settings["level"] = _level.get_item_metadata(_level.selected)
 	Net.settings["round_seconds"] = ROUNDS[_round.selected]
 	Net.settings["mode"] = "teams" if _mode.selected == 1 else "solo"
+	Net.settings["twist"] = Net.TWISTS.keys()[_twist.selected]
 	Net.settings["bot_tier"] = ["easy", "medium", "hard"][_tier.selected]
 	var err := Net.host(Net.DEFAULT_PORT, false)
 	if err != OK:
@@ -364,6 +367,25 @@ func _page_play() -> Control:
 	sides.add_child(_mode)
 	row.add_child(sides)
 	col.add_child(row)
+	var twist_row := HBoxContainer.new()
+	twist_row.add_theme_constant_override("separation", 10)
+	var twist_col := VBoxContainer.new()
+	twist_col.add_child(_dim_label("TWIST"))
+	_twist = OptionButton.new()
+	for id: String in Net.TWISTS:
+		_twist.add_item(str(Net.TWISTS[id][0]))
+	_twist.custom_minimum_size = Vector2(170, 0)
+	_style_field(_twist)
+	twist_col.add_child(_twist)
+	twist_row.add_child(twist_col)
+	_twist_blurb = _dim_label("")
+	_twist_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_twist_blurb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_twist_blurb.size_flags_vertical = Control.SIZE_SHRINK_END
+	_twist_blurb.custom_minimum_size = Vector2(0, 40)
+	twist_row.add_child(_twist_blurb)
+	_twist.item_selected.connect(func(i: int) -> void: _twist_blurb.text = str(Net.TWISTS[Net.TWISTS.keys()[i]][1]))
+	col.add_child(twist_row)
 
 	_host_btn = Button.new()
 	_host_btn.text = "HOST A GAME"
