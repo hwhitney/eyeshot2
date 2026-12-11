@@ -10,12 +10,13 @@ Playable on a LAN, covered by automated tests (`tests/`), not yet played by peop
   Each has things to use (E) or shoot: forklift, pallet trucks, extinguishers, breaker,
   camera console, crates and cabinets, crane magnet, compactor, sliding gates, running
   belts, welding arm, paint booth, freight lift, gantry crane, reefer fog.
-- **Guns** (13, each tied to an eye condition, each with a second trick on right mouse):
+- **Guns** (14, each tied to an eye condition, each with a second trick on right mouse):
   penlight, Opia-gun, Glauc-o-matic, Ishihara, astigmatism crossbow, dilator, gatling,
-  strabismus cannon, compliance rifle, macular beam, keratoconus, Detacher, Desiccator.
+  strabismus cannon, compliance rifle, macular beam, keratoconus, Detacher, Desiccator,
+  Nystagmatic (a revolver; its bank shot skips off a wall).
   The FIELD GUIDE page in the menu lists them with a picture of each condition.
 - **Vision**: prescription per player, glasses and contacts as pickups, PRK and LASIK
-  stations, eye drops, the kiosk exam, 14 conditions in `data/conditions`.
+  stations, eye drops, the kiosk exam, 15 conditions in `data/conditions`.
   Once a minute a 20/10 VISION prize appears mid-map.
 - **Modes**: SOLO or TEAMS (no friendly fire); one optional twist (LOW GRAVITY,
   BARE EYES, ONE SHOT); the host can have the session move to the next level after

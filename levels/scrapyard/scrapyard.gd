@@ -38,7 +38,8 @@ var _clock := 0.0
 func _ready() -> void:
 	# Guns added since the layout was generated (tools/gen_scrapyard.py).
 	for extra: Array in [["ishihara_A", Vector3(5, 0, 8)], ["ishihara_B", Vector3(14, 0, -13)],
-			["detacher_A", Vector3(-16, 0, 2)], ["desiccator_A", Vector3(26, 0, 22)]]:
+			["detacher_A", Vector3(-16, 0, 2)], ["desiccator_A", Vector3(26, 0, 22)],
+			["nystag_A", Vector3(-6, 0, -9)], ["nystag_B", Vector3(22, 0, 12)]]:
 		var spot := Marker3D.new()
 		spot.name = extra[0]
 		spot.position = extra[1]

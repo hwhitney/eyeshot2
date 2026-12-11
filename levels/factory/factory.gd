@@ -54,6 +54,14 @@ var _where := "--where" in OS.get_cmdline_user_args()
 
 
 func _ready() -> void:
+	# Guns added since the layout was generated (tools/gen_factory.py); skipped once a regenerated layout has them.
+	for extra: Array in [["nystag_A", Vector3(-20, 0, 11)], ["nystag_B", Vector3(28, 0, -27.5)]]:
+		if $Pickups.has_node(NodePath(str(extra[0]))):
+			continue
+		var spot := Marker3D.new()
+		spot.name = extra[0]
+		spot.position = extra[1]
+		$Pickups.add_child(spot)
 	var mats := {} if DisplayServer.get_name() == "headless" else _materials()
 	_build_belts(mats)               # the server needs what rides the belts and the lift deck too: they stop shots
 	_build_lift(mats)

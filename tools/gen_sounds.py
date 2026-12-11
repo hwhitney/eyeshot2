@@ -191,3 +191,7 @@ save("amb_docks", loop(6.0, [([v * (0.35 + 0.65 * max(0.0, math.sin(2 * math.pi 
                              (noise(L, low=300), 0.5), (hum(L, 55, 0.3, 1 / 2.0), 0.14), (hum(L, 82.5), 0.05)]), peak=0.5)
 save("ui_click", env(tone(0.03, 1100, 900, "triangle"), decay=6))
 save("ui_hover", env(tone(0.02, 1500, 1400), decay=6), peak=0.4)
+# Added after the rest, so the noise the earlier sounds are cut from stays the same.
+# The Nystagmatic: a revolver's bark, the cylinder's click a tenth of a second behind it.
+save("shot_nystag", mix((env(noise(0.16, low=2600), decay=7), 1.0), (env(tone(0.14, 170, 62), decay=6), 0.85),
+                        (env(tone(0.05, 2100, 1500, "triangle"), decay=8), 0.3), (env(noise(0.02, high=4000), decay=9), 0.4, 0.10)))

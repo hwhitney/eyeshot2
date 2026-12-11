@@ -41,6 +41,14 @@ var _clock := 0.0
 
 
 func _ready() -> void:
+	# Guns added since the layout was generated (tools/gen_docks.py); skipped once a regenerated layout has them.
+	for extra: Array in [["nystag_A", Vector3(-22, 0, 12.5)], ["nystag_B", Vector3(-2, 0, -21.5)]]:
+		if $Pickups.has_node(NodePath(str(extra[0]))):
+			continue
+		var spot := Marker3D.new()
+		spot.name = extra[0]
+		spot.position = extra[1]
+		$Pickups.add_child(spot)
 	if DisplayServer.get_name() == "headless":
 		set_process(false)           # a dedicated server or a test: collision and markers are all it needs
 		return

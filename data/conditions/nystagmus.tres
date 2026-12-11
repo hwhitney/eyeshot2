@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"nystagmus"
+display_name = "NYSTAGMUS"
+seconds_per_hit = 2.5
+cap_seconds = 8.0
+fixed = false
+magnitude = 1.0
+card_text = "NYSTAGMUS — the eyes drift aside and snap back, three or four times a second, and the world seems to swing · +2.5s per hit to 8s"

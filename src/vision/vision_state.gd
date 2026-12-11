@@ -57,6 +57,7 @@ const DEFS: Array[ConditionDef] = [
 	preload("res://data/conditions/colorblind.tres"),
 	preload("res://data/conditions/detach.tres"),
 	preload("res://data/conditions/dryeye.tres"),
+	preload("res://data/conditions/nystagmus.tres"),
 ]
 
 ## Dry eye: how far the tear film has broken up since the last blink, 0..1.
@@ -326,6 +327,21 @@ func detach_amount() -> float:
 	return clampf(left / def(&"detach").cap_seconds, 0.0, 1.0) * clampf(left / 0.8, 0.0, 1.0)
 
 
+## Nystagmus: how hard the eyes are beating, 0..1 (it dies away over its last second).
+func nystagmus_amount() -> float:
+	return clampf(time_left(&"nystagmus") / 1.0, 0.0, 1.0) * def(&"nystagmus").magnitude
+
+
+## Jerk nystagmus: the eyes drift slowly one way, then a quick beat brings them
+## back. Returns where the gaze is at `clock`, -0.5..0.5 of one beat's sweep.
+const NYSTAGMUS_HZ := 3.5
+static func nystagmus_gaze(clock: float) -> float:
+	var phase := fposmod(clock * NYSTAGMUS_HZ, 1.0)
+	if phase < 0.84:
+		return phase / 0.84 - 0.5                        # the slow drift
+	return 0.5 - smoothstep(0.84, 1.0, phase)            # the fast beat back
+
+
 ## Dry eye: how smeared the view is right now, 0..1 (zero just after a blink).
 func dry_film_amount() -> float:
 	return tear_film * clampf(time_left(&"dryeye") / 1.0, 0.0, 1.0)
@@ -410,6 +426,8 @@ func readout() -> PackedStringArray:
 		out.append("RETINAL DETACHMENT   field −%d%%   %.1fs" % [roundi(detach_amount() * 55.0), time_left(&"detach")])
 	if time_left(&"dryeye") > 0.0:
 		out.append("DRY EYE   blink to clear (squint)   %.1fs" % time_left(&"dryeye"))
+	if time_left(&"nystagmus") > 0.0:
+		out.append("NYSTAGMUS   jerk, %.1f Hz   %.1fs" % [NYSTAGMUS_HZ, time_left(&"nystagmus")])
 	if time_left(&"kerato") > 0.0:
 		out.append("KERATOCONUS   ghosting   %.1fs" % time_left(&"kerato"))
 	if time_left(&"glaucoma") > 0.0:

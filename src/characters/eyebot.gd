@@ -32,6 +32,7 @@ const HELD := {
 	&"ishihara": ["res://art/weapons/ishihara/ishihara.glb", 0.95],
 	&"detacher": ["res://art/weapons/detacher/detacher.glb", 0.9],
 	&"desiccator": ["res://art/weapons/desiccator/desiccator.glb", 0.9],
+	&"nystag": ["res://art/weapons/nystag/nystag.glb", 0.95],
 }
 const MARK_SHADER := "shader_type spatial;
 render_mode unshaded, blend_add, depth_test_disabled, depth_draw_never, shadows_disabled;

@@ -125,6 +125,10 @@ func _init() -> void:
 	# Second tricks added with the newer guns: the Desiccator's dash and the Detacher's mine.
 	fails += _case("the Desiccator's dash throws its owner forward", exe, base + ["--solo", "--port=%d" % (PORT + 7), "--probe=dash", "--hold=desiccator", "--auto-alt", "--at=0,0.1,0,0,0"])
 	fails += _case("a robot that walks up to a mine sets it off", exe, base + ["--solo", "--port=%d" % (PORT + 8), "--bots=2", "--bot-tier=hard", "--probe=mine", "--hold=detacher", "--auto-alt", "--at=0,0.1,0,0,-30"])
+	# The Nystagmatic's bank shot: aimed at the floor half way to a robot standing 8 m off, the round skips up into it.
+	dummy = OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 10), "--expect=stay", "--name=Dummy", "--at=6,0.1,2,0,0"])
+	fails += _case("a bank shot skips off the floor into a robot", exe, base + ["--solo", "--port=%d" % (PORT + 10), "--probe=bank", "--hold=nystag", "--auto-alt", "--at=6,0.1,-6,180,-24.6"])
+	OS.kill(dummy)
 	# Level rotation: when the round ends the whole session moves to the next level, robots and joined players with it.
 	var rot_server := OS.create_process(exe, base + ["--server", "--rotate", "--level=warehouse", "--bots=3", "--round-seconds=12", "--port=%d" % (PORT + 9)])
 	OS.delay_msec(2500)

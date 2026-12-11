@@ -21,6 +21,7 @@ const VIEWS := {
 	&"ishihara": preload("res://src/weapons/views/ishihara_view.gd"),
 	&"detacher": preload("res://src/weapons/views/detacher_view.gd"),
 	&"desiccator": preload("res://src/weapons/views/desiccator_view.gd"),
+	&"nystag": preload("res://src/weapons/views/nystag_view.gd"),
 }
 
 const ELBOW := Vector3(0.40, -0.50, -0.26)

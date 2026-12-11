@@ -31,7 +31,8 @@ func _ready() -> void:
 	for extra: Array in [["dilator_A", Vector3(10, 0, 14)], ["dilator_B", Vector3(-20, 0, -8)],
 			["macular_A", Vector3(-30, 0, -6)], ["kerato_A", Vector3(30, 0, 0)],
 			["ishihara_A", Vector3(-10, 0, 14)], ["ishihara_B", Vector3(20, 0, -8)],
-			["detacher_A", Vector3(0, 0, -20)], ["desiccator_A", Vector3(27, 0, 6)]]:
+			["detacher_A", Vector3(0, 0, -20)], ["desiccator_A", Vector3(27, 0, 6)],
+			["nystag_A", Vector3(20, 0, 14)], ["nystag_B", Vector3(-10, 0, -8)]]:
 		var spot := Marker3D.new()
 		spot.name = extra[0]
 		spot.position = extra[1]

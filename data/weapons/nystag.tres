@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"nystag"
+display_name = "THE NYSTAGMATIC"
+slot = 1
+damage = 7
+interval_ms = 550
+magazine = 6
+reserve = 18
+reload_ms = 1500
+gun_range = 60.0
+spread_deg = 0.7
+recoil_deg = 2.2
+conditions = Array[StringName]([&"nystagmus"])
+alt = &"bank"
+alt_cost = 2
+alt_interval_ms = 600
+alt_damage = 9
+card_lines = PackedStringArray("7 dmg · a six-shot revolver, slow and exact", "inflicts NYSTAGMUS: their view drifts and snaps back, 2.5 s a hit", "right mouse: BANK SHOT, 2 rounds · skips off one wall and hits for 9", "aim at the wall, not the robot")

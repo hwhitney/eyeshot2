@@ -15,6 +15,7 @@ uniform float macula = 0.0;        // macular degeneration: the centre of the fi
 uniform float squint = 0.0;
 uniform float deutan = 0.0;        // deuteranopia: the green cones drop out
 uniform float curtain = 0.0;       // retinal detachment: a shadow rising from below
+uniform float gaze_shift = 0.0;    // nystagmus: the eye's sideways drift, as a fraction of the screen width
 uniform float dry_film = 0.0;      // dry eye: the tear film breaking up between blinks
 uniform float clock = 0.0;
 uniform float dilation = 0.0;
@@ -103,7 +104,8 @@ float frame_sd(vec2 w, float R) {
 }
 
 void fragment() {
-	vec2 uv = SCREEN_UV;
+	// A drifting eye moves the whole picture across the retina, glasses and all.
+	vec2 uv = SCREEN_UV + vec2(gaze_shift, 0.0);
 	float aspect = SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
 	vec3 c;
 

@@ -169,7 +169,7 @@ func _process(_delta: float) -> void:
 			_game.stats["last_round_kills"], _game.remotes_with_state()])
 		_args.erase("probe")
 		_finish(_game.stats["last_round_kills"] >= 1 and _game.remotes_with_state() >= 3)
-	if _game != null and _args.get("probe", "") in ["dash", "mine"] and _game.local_player != null:
+	if _game != null and _args.get("probe", "") in ["dash", "mine", "bank"] and _game.local_player != null:
 		var probe: String = _args["probe"]
 		var at: Vector3 = _game.local_player.global_position
 		if _probe_msec == 0:
@@ -183,7 +183,12 @@ func _process(_delta: float) -> void:
 			print("AUTOTEST a robot walked into the mine: %d hit(s), %d knocked out" % [_game.stats["hits_dealt"], _game.stats["kills"]])
 			_args.erase("probe")
 			_finish(true)
-		elif Time.get_ticks_msec() - _probe_msec > (12000 if probe == "dash" else 60000):
+		elif probe == "bank" and int(_game.stats["hits_dealt"]) > 0:
+			# Aimed at the floor half way to them: only a shot that skipped can have landed.
+			print("AUTOTEST the bank shot landed: %d hit(s)" % _game.stats["hits_dealt"])
+			_args.erase("probe")
+			_finish(true)
+		elif Time.get_ticks_msec() - _probe_msec > (12000 if probe == "dash" else (20000 if probe == "bank" else 60000)):
 			print("AUTOTEST %s: nothing happened (moved %.1f m, %d knocks, %d hits)" % [probe, at.distance_to(_probe_from), int(_game.stats.get("knocks", 0)), _game.stats["hits_dealt"]])
 			_args.erase("probe")
 			_finish(false)

@@ -532,7 +532,7 @@ func request_alt(id: int, aim: Vector3) -> void:
 			if r["shooter"] == id:
 				_explode(r, r["pos"])
 		return
-	if not def.alt in [&"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash"] or now < int(s["next_attack"]):
+	if not def.alt in [&"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash", &"bank"] or now < int(s["next_attack"]):
 		return
 	var w: Dictionary = s["weapons"][s["held"]]
 	if int(w["mag"]) < def.alt_cost:
@@ -597,6 +597,8 @@ func request_alt(id: int, aim: Vector3) -> void:
 			game.send_to(id, &"_ev_knock", [back])
 	elif def.alt == &"overdose":
 		_hitscan(id, def, origin, aim, 0.0, true, true)
+	elif def.alt == &"bank":
+		_hitscan(id, def, origin, aim, 0.0, true, false, 1)
 	elif def.alt == &"slug":
 		_tap("attack", {"who": id, "weapon": def.id, "pos": origin, "alt": true})
 		_fire_bolts(id, def, origin, aim, true)
@@ -678,7 +680,10 @@ func _melee(attacker: int, def: WeaponDef, origin: Vector3, aim: Vector3) -> voi
 		&"backstab" if backstab else &"", origin)
 
 
-func _hitscan(shooter: int, def: WeaponDef, origin: Vector3, aim: Vector3, speed: float, scoped: bool = false, overdose: bool = false) -> void:
+## `bounces`: how many times the shot may skip off the level and carry on (a bank shot).
+## `leg`: 0 for the shot as it leaves the gun, 1 and up after each skip.
+func _hitscan(shooter: int, def: WeaponDef, origin: Vector3, aim: Vector3, speed: float, scoped: bool = false, overdose: bool = false,
+		bounces: int = 0, leg: int = 0) -> void:
 	# Spread: a cone that widens when the shooter is moving. Through a scope the shot is exact.
 	var cone := 0.0 if scoped else deg_to_rad(def.spread_deg) * (1.0 + 1.5 * clampf(speed / 7.5, 0.0, 1.4))
 	var side := aim.cross(Vector3.UP).normalized()
@@ -746,7 +751,16 @@ func _hitscan(shooter: int, def: WeaponDef, origin: Vector3, aim: Vector3, speed
 				tag = &""
 	if victim != 0:
 		hit_kind = 2
-	game.broadcast(&"_ev_shot", [shooter, def.id, origin, origin + dir * reach, hit_kind])
+	game.broadcast(&"_ev_shot", [shooter, def.id, origin, origin + dir * reach, hit_kind + (4 if leg > 0 else 0)])
+	if victim == 0 and hit_kind == 1 and bounces > 0 and def.gun_range - reach > 1.0:
+		# Skips off the surface like a stone off water, and hits harder for the trouble.
+		var normal: Vector3 = wall["normal"]
+		var skipped: WeaponDef = def.duplicate()
+		skipped.gun_range = def.gun_range - reach
+		if def.alt_damage > 0:
+			skipped.damage = def.alt_damage
+		_hitscan(shooter, skipped, origin + dir * reach + normal * 0.04, dir.bounce(normal), 0.0, true, false, bounces - 1, leg + 1)
+		return
 	if victim != 0:
 		# A triple dose hits harder and counts as two doses of the condition.
 		var doses: Array = def.conditions + def.conditions if overdose else def.conditions

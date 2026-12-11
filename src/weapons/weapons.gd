@@ -10,6 +10,7 @@ const ALL: Array[WeaponDef] = [
 	preload("res://data/weapons/compliance.tres"),
 	preload("res://data/weapons/astigmatism.tres"),
 	preload("res://data/weapons/dilator.tres"),
+	preload("res://data/weapons/nystag.tres"),
 	preload("res://data/weapons/macular.tres"),
 	preload("res://data/weapons/kerato.tres"),
 	preload("res://data/weapons/ishihara.tres"),

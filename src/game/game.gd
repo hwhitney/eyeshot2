@@ -630,7 +630,7 @@ func _update_alt(playing: bool) -> void:
 	var wants := (playing and Input.is_action_just_pressed(&"scope")) or (_auto_alt and alive)
 	if not wants or not alive or round_over or is_reloading() or local_player.squinting:
 		return
-	if not def.alt in [&"detonate", &"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash"]:
+	if not def.alt in [&"detonate", &"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash", &"bank"]:
 		return
 	var now := Time.get_ticks_msec()
 	if def.alt != &"detonate":
@@ -1279,10 +1279,17 @@ func _ev_shot(shooter: int, weapon_id: StringName, from: Vector3, to: Vector3, h
 	if Net.is_dedicated:
 		return
 	var def := Weapons.get_def(weapon_id)
-	Sfx.shot(weapon_id, from, shooter == multiplayer.get_unique_id())
+	var skipped := hit_kind >= 4        # the second leg of a bank shot: it starts at the wall, not at a gun
+	hit_kind &= 3
+	if skipped:
+		Sfx.play(&"plate", from, -6.0)
+	else:
+		Sfx.shot(weapon_id, from, shooter == multiplayer.get_unique_id())
 	# Our own tracer leaves the gun in our hand, not our eye.
 	var start := from
-	if shooter == multiplayer.get_unique_id() and viewmodel != null:
+	if skipped:
+		pass
+	elif shooter == multiplayer.get_unique_id() and viewmodel != null:
 		start = viewmodel.muzzle()
 	elif _remotes.has(shooter):
 		start = from + (to - from).normalized() * 0.6 - Vector3(0, 0.25, 0)

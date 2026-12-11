@@ -18,7 +18,7 @@ const WEAPON_MODELS := {&"opiagun": "res://art/weapons/opiagun/opiagun.glb", &"t
 	&"astigmatism": "res://art/weapons/astigmatism/astigmatism.glb", &"dilator": "res://art/weapons/dilator/dilator.glb",
 	&"macular": "res://art/weapons/macular/macular.glb", &"kerato": "res://art/weapons/kerato/kerato.glb",
 	&"ishihara": "res://art/weapons/ishihara/ishihara.glb", &"detacher": "res://art/weapons/detacher/detacher.glb",
-	&"desiccator": "res://art/weapons/desiccator/desiccator.glb"}
+	&"desiccator": "res://art/weapons/desiccator/desiccator.glb", &"nystag": "res://art/weapons/nystag/nystag.glb"}
 
 var kind: StringName = &"glasses"
 ## Glasses and contacts: the strength of the lens, in dioptres.

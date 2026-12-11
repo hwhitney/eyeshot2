@@ -250,6 +250,8 @@ func _process(delta: float) -> void:
 	_retina.set_shader_parameter("deutan", state.colorblind_amount())
 	_retina.set_shader_parameter("curtain", state.detach_amount())
 	_retina.set_shader_parameter("dry_film", state.dry_film_amount())
+	# Nystagmus: the whole picture slides with the eye, about a degree and a half each way.
+	_retina.set_shader_parameter("gaze_shift", VisionState.nystagmus_gaze(_clock) * 0.032 * state.nystagmus_amount())
 	_retina.set_shader_parameter("clock", _clock)
 	_optics.set_shader_parameter("kerato", state.kerato_amount())
 	_optics.set_shader_parameter("kerato_px", get_viewport().get_visible_rect().size.y / 720.0)
