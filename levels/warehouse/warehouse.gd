@@ -306,6 +306,48 @@ func _build_light() -> void:
 
 ## High-bay lamps hung from the trusses on a regular grid: a real fitting with
 ## a lit lens, and a pool of light on the floor under each.
+const LAMP_DROP := 1.05
+var _lamps: Array = []            # [node, swing (radians about z and x), its rate]
+
+## A shot went from `from` to `to`, or something burst at `to` (from == to):
+## lamps it passed close to, or that the blast reached, are set swinging.
+func jolt(from: Vector3, to: Vector3, strength: float) -> void:
+	for l: Array in _lamps:
+		var head: Vector3 = (l[0] as Node3D).position - Vector3(0, LAMP_DROP, 0)
+		var seg := to - from
+		var k := clampf((head - from).dot(seg) / maxf(seg.length_squared(), 0.0001), 0.0, 1.0)
+		var near := from + seg * k
+		var gap := head.distance_to(near)
+		var reach := 0.7 if strength < 2.0 else 9.0
+		if gap > reach:
+			continue
+		var push := (head - near) if strength >= 2.0 else seg
+		push.y = 0.0
+		if push.length() < 0.01:
+			push = Vector3(1, 0, 0)
+		push = push.normalized() * strength * (1.0 - 0.6 * gap / reach)
+		l[2] += Vector2(push.x, push.z) * 1.6
+	set_process(true)
+
+
+func _process(delta: float) -> void:
+	var moving := false
+	for l: Array in _lamps:
+		var swing: Vector2 = l[1]
+		var rate: Vector2 = l[2]
+		if swing.length() < 0.002 and rate.length() < 0.002:
+			continue
+		moving = true
+		var dt := minf(delta, 0.05)
+		rate += (-swing * 9.3 - rate * 0.45) * dt        # a pendulum a metre long, lightly damped
+		swing = (swing + rate * dt).limit_length(1.1)
+		l[1] = swing
+		l[2] = rate
+		(l[0] as Node3D).rotation = Vector3(swing.y, 0.0, -swing.x)
+	if not moving:
+		set_process(false)
+
+
 func _build_lamps() -> void:
 	var body := CylinderMesh.new()
 	body.top_radius = 0.16
@@ -326,19 +368,21 @@ func _build_lamps() -> void:
 	_lamp_lens = lit
 	for x: float in [-30.0, -18.0, -6.0, 6.0, 18.0, 30.0]:
 		for z: float in [-22.5, -7.5, 7.5, 22.5]:
+			# Hung from the top of its rod, so it can swing (see jolt).
 			var lamp := Node3D.new()
-			lamp.position = Vector3(x, 6.3, z)
+			lamp.position = Vector3(x, 6.3 + LAMP_DROP, z)
 			add_child(lamp)
+			_lamps.append([lamp, Vector2.ZERO, Vector2.ZERO])
 			for part: Array in [[rod, housing, 0.6], [body, housing, 0.0], [lens, lit, -0.165]]:
 				var mi := MeshInstance3D.new()
 				mi.mesh = part[0]
 				mi.material_override = part[1]
-				mi.position.y = part[2]
+				mi.position.y = part[2] - LAMP_DROP
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				lamp.add_child(mi)
 			var light := SpotLight3D.new()
 			light.rotation.x = -PI / 2.0
-			light.position.y = -0.2
+			light.position.y = -0.2 - LAMP_DROP
 			light.light_color = Color("ffe9c4")
 			light.light_energy = 7.5
 			light.spot_range = 13.0

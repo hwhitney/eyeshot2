@@ -119,6 +119,7 @@ var _force_squint := false
 var _auto_fire := false             # test hook
 var _auto_scope := false            # test hook: hold the scope up
 var _auto_stab := false             # look-dev: auto-fire stabs instead of slashing
+var _clean := false
 var _auto_alt := false              # test hook: keep using the right-mouse action
 var _alt_ready_msec := 0
 ## The line a line weapon would fire now: which way it lies (degrees, 0 level, 90 upright) and how wide.
@@ -497,7 +498,7 @@ func _update_scope(playing: bool, delta: float) -> void:
 	local_player.sway_on = bool(Net.settings.get("scope_sway", true))
 	if _scope > 0.5:
 		local_player.speed_scale = minf(local_player.speed_scale, 0.5)
-	viewmodel.visible = alive and _scope < 0.6
+	viewmodel.visible = alive and _scope < 0.6 and not _clean
 	hud.set_scope(_scope)
 
 
@@ -1110,6 +1111,8 @@ func _ev_boom(rid: int, at: Vector3, radius: float) -> void:
 		_rockets[rid].queue_free()
 		_rockets.erase(rid)
 	ShotFx.boom(self, at, radius)
+	if level.has_method("jolt"):
+		level.jolt(at, at, 3.0)
 
 
 ## A Compliance Rifle hit: the victim is outlined through walls for everyone.
@@ -1162,6 +1165,8 @@ func _ev_shot(shooter: int, weapon_id: StringName, from: Vector3, to: Vector3, h
 		ShotFx.puff(self, start, to, tan(deg_to_rad(def.cone_deg)))
 		return
 	ShotFx.tracer(self, start, to)      # stops at whatever it hit
+	if level.has_method("jolt"):
+		level.jolt(from, to, 1.0)        # a near miss sets a hanging lamp swinging
 	if hit_kind == 1:
 		ShotFx.burst(self, to, Color("ffe9b0"), 9)
 	elif hit_kind == 2:
@@ -1654,6 +1659,10 @@ func _apply_debug_args() -> void:
 	_auto_scope = args.has("auto-scope")
 	_auto_stab = args.has("auto-stab")
 	_auto_alt = args.has("auto-alt")
+	_clean = args.has("clean")          # beauty shots: no HUD, no arm
+	if _clean:
+		hud.visible = false
+		vision.corrected = true
 	_auto_exam = str(args.get("auto-exam", ""))
 	# Look-dev: --die=S knocks us out after S seconds (blamed on the nearest robot);
 	# --drop=S knocks out the nearest robot instead. --with=weapon picks the weapon.
