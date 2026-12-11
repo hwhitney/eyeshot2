@@ -138,6 +138,7 @@ var _death_killer := 0
 var _death_clock := 0.0
 ## Round over and the camera is on whoever came top (the HUD moves the board aside for them).
 var watching_winner := false
+var _contagion_tick := 0.0
 var _winner_dir := Vector3.ZERO
 var _death_side := 0.0
 var _was_corrected := false
@@ -781,8 +782,12 @@ func _sync_remotes() -> void:
 		add_child(r)
 		r.body.hat = Net.hat_of(id)
 		# Until cosmetics exist, everyone gets a readable colour from the 12 free ones.
-		r.body.body_color = Net.TEAM_COLORS[Net.team_of(id)] if Net.team_of(id) >= 0 else BODY_COLORS[absi(id) % BODY_COLORS.size()]
+		r.body.body_color = Net.team_colors()[Net.team_of(id)] if Net.team_of(id) >= 0 else BODY_COLORS[absi(id) % BODY_COLORS.size()]
 		_remotes[id] = r
+	if Net.outbreak():
+		for id: int in _remotes:          # sides change in the middle of a round here
+			if Net.players.has(id) and Net.team_of(id) >= 0:
+				_remotes[id].body.body_color = Net.team_colors()[Net.team_of(id)]
 	for id: int in _remotes.keys():
 		if not Net.players.has(id):
 			_remotes[id].queue_free()
@@ -802,6 +807,15 @@ func _process(_delta: float) -> void:
 	for r: Node3D in _remotes.values():
 		if not r.visible and r._has_state and r.alive:
 			r.visible = true
+	# OUTBREAK: it is catching at arm's length. Say so while there is still time to step back.
+	if Net.outbreak() and alive and local_player != null and hud != null and Net.team_of(multiplayer.get_unique_id()) == 0:
+		_contagion_tick -= _delta
+		if _contagion_tick <= 0.0:
+			_contagion_tick = 0.5
+			for id: int in _remotes:
+				if Net.team_of(id) == 1 and _remotes[id].alive and _remotes[id].global_position.distance_to(local_player.global_position) < 2.6:
+					hud.show_notice("PINK EYE AT ARM'S LENGTH — step back or catch it")
+					break
 
 
 # ---- events (run on every player's machine) ---------------------------------------
@@ -962,7 +976,14 @@ func _tally_round(final: Dictionary) -> void:
 	Prefs.tally("rounds")
 	var mine := int(final[me]["kills"])
 	var won := mine > 0
-	if Net.teams_on():
+	if Net.outbreak():
+		# The clear-eyed win if any of them are left; otherwise the pink-eyed do.
+		var clear_left := 0
+		for id: int in final:
+			if int(final[id].get("team", 0)) == 0:
+				clear_left += 1
+		won = (clear_left > 0) == (int(final[me].get("team", 0)) == 0)
+	elif Net.teams_on():
 		var sides := [0, 0]
 		for id: int in final:
 			sides[clampi(int(final[id].get("team", 0)), 0, 1)] += int(final[id]["kills"])
@@ -1055,9 +1076,15 @@ func _ev_pink(id: int, on: bool, reason: StringName) -> void:
 	if _remotes.has(id):
 		_remotes[id].body.pink = on
 	if id != multiplayer.get_unique_id() or local_player == null:
+		if on and reason == &"outbreak" and hud != null:
+			hud.show_notice("%s HAS PINK EYE" % player_name(id).to_upper())
 		return
 	vision.pink = on
-	if on:
+	if reason == &"outbreak":
+		if on:
+			hud.show_banner("YOU HAVE PINK EYE")
+			hud.show_notice("Penlight only now. Stab the clear-eyed, or stay close for four seconds")
+	elif on:
 		hud.show_notice("CONJUNCTIVITIS — you are contagious. Pass a kiosk exam to clear it")
 	elif reason == &"exam":
 		hud.show_notice("CONJUNCTIVITIS CLEARED")
@@ -1803,6 +1830,8 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 				hud.show_notice("CONTAINER COMING DOWN — CLEAR THE LANE")
 			elif hud != null and action == &"fog":
 				hud.show_notice("REEFER OPEN — COLD FOG IN THE LANE")
+			elif hud != null and action == &"shunt" and float(args[1]) > 1.0:
+				hud.show_notice("WAGON ROLLING ON THE SIDING — STAND CLEAR")
 			elif hud != null and action == &"line":
 				hud.show_notice("THE LINE IS RUNNING %s" % ("FORWARDS" if float(args[0]) > 0.0 else "BACKWARDS"))
 			elif hud != null and action == &"lift" and float(args[1]) > 1.0:

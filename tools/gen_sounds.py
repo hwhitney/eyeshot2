@@ -195,3 +195,16 @@ save("ui_hover", env(tone(0.02, 1500, 1400), decay=6), peak=0.4)
 # The Nystagmatic: a revolver's bark, the cylinder's click a tenth of a second behind it.
 save("shot_nystag", mix((env(noise(0.16, low=2600), decay=7), 1.0), (env(tone(0.14, 170, 62), decay=6), 0.85),
                         (env(tone(0.05, 2100, 1500, "triangle"), decay=8), 0.3), (env(noise(0.02, high=4000), decay=9), 0.4, 0.10)))
+# The rail yard: wind over snow, a diesel idling a long way off, a loose chain knocking on a wagon now and then.
+save("amb_railyard", loop(6.0, [([v * (0.45 + 0.55 * max(0.0, math.sin(2 * math.pi * i / RATE / 6.0)) ** 2) for i, v in enumerate(noise(L, low=520, high=160))], 0.9),
+                                (noise(L, low=2600, high=1500), 0.035), (hum(L, 31, 0.5, 11.0), 0.20), (hum(L, 62, 0.6, 11.0), 0.07),
+                                (env(tone(0.20, 2350, 2300, "triangle"), decay=7), 0.05, 1.30), (env(tone(0.16, 1870, 1840, "triangle"), decay=7), 0.04, 1.43),
+                                (env(tone(0.20, 2350, 2300, "triangle"), decay=7), 0.035, 4.05), (env(tone(0.14, 2800, 2760, "triangle"), decay=8), 0.025, 4.21)]), peak=0.5)
+# The crossing bell (one stroke; the level rings it three times a second), the engine's horn, and the train going by.
+save("crossing_bell", mix((env(tone(0.34, 1180), decay=6), 0.8), (env(tone(0.30, 2985), decay=7), 0.4), (env(tone(0.2, 4410), decay=8), 0.2),
+                          (env(noise(0.012, high=3000), decay=6), 0.3)), peak=0.6)
+save("train_horn", mix((env(tone(1.5, 311, shape="triangle"), attack=0.06, hold=1.1, decay=4), 0.6), (env(tone(1.5, 370, shape="triangle"), attack=0.06, hold=1.1, decay=4), 0.6),
+                       (env(tone(1.5, 466, shape="saw"), attack=0.08, hold=1.1, decay=4), 0.12), (env(noise(1.5, low=900, high=300), attack=0.06, hold=1.1, decay=4), 0.12)))
+save("train_rumble", mix((env(noise(1.6, low=170), attack=0.25, hold=0.7, decay=3), 1.0), (env(tone(1.6, 44, 41, "saw"), attack=0.25, hold=0.7, decay=3), 0.25),
+                         (env(noise(0.05, low=1800, high=500), decay=6), 0.5, 0.30), (env(noise(0.05, low=1800, high=500), decay=6), 0.45, 0.42),
+                         (env(noise(0.05, low=1800, high=500), decay=6), 0.5, 0.95), (env(noise(0.05, low=1800, high=500), decay=6), 0.45, 1.07)))

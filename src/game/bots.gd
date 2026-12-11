@@ -194,11 +194,17 @@ func _think(b: Dictionary, s: Dictionary, delta: float, clock: float) -> void:
 		if float(b["strafe_flip"]) <= 0.0:
 			b["strafe_flip"] = randf_range(0.6, 1.6)
 			b["strafe"] = -float(b["strafe"])
-		if dist > minf(16.0, reach * 0.7):
+		if Net.outbreak() and dist < 7.0 and Net.team_of(id) == 0:
+			# Pink eye is catching at arm's length: give ground while shooting.
+			_step_on_mesh(b, (-Vector3(dir.x, 0.0, dir.z).normalized() + dir.cross(Vector3.UP).normalized() * float(b["strafe"]) * 0.5) * FIGHT_SPEED * delta)
+		elif dist > minf(16.0, reach * 0.7):
 			_walk_to(b, their, delta, clock, FIGHT_SPEED)
 		else:
 			var side := dir.cross(Vector3.UP).normalized() * float(b["strafe"])
 			_step_on_mesh(b, side * FIGHT_SPEED * 0.7 * delta)
+	elif Net.outbreak() and Net.team_of(id) == 0 and dist < 9.0:
+		# Clear-eyed with nothing but a penlight: do not go and meet it.
+		_step_on_mesh(b, -Vector3(dir.x, 0.0, dir.z).normalized() * RUN_SPEED * delta)
 	elif dist > MELEE_REACH * 0.8:
 		_walk_to(b, their, delta, clock, RUN_SPEED)
 
@@ -232,6 +238,8 @@ func shove(id: int, push: Vector3) -> void:
 ## How far the nearest gun lying about is, as the crow flies (INF if there is none).
 func _nearest_gun_dist(b: Dictionary) -> float:
 	var best := INF
+	if Net.outbreak() and Net.team_of(b["id"]) == 1:
+		return best          # no guns for the pink-eyed
 	for pid: int in server.pickups:
 		var p: Dictionary = server.pickups[pid]
 		if Weapons.get_def(p["kind"]) != null:

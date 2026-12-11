@@ -6,7 +6,7 @@ Godot 4.7 rebuild of Eye-Shot. Design source of truth: `../eyeshot/REBUILD_SPEC.
 
 Playable on a LAN, covered by automated tests (`tests/`), not yet played by people.
 
-- **Levels** (host picks one): THE WAREHOUSE, THE SCRAP YARD, THE ASSEMBLY LINE, THE DOCKS.
+- **Levels** (host picks one): THE WAREHOUSE, THE SCRAP YARD, THE ASSEMBLY LINE, THE DOCKS, THE RAIL YARD.
   Each has things to use (E) or shoot: forklift, pallet trucks, extinguishers, breaker,
   camera console, crates and cabinets, crane magnet, compactor, sliding gates, running
   belts, welding arm, paint booth, freight lift, gantry crane, reefer fog.
@@ -18,7 +18,9 @@ Playable on a LAN, covered by automated tests (`tests/`), not yet played by peop
 - **Vision**: prescription per player, glasses and contacts as pickups, PRK and LASIK
   stations, eye drops, the kiosk exam, 15 conditions in `data/conditions`.
   Once a minute a 20/10 VISION prize appears mid-map.
-- **Modes**: SOLO or TEAMS (no friendly fire); one optional twist (LOW GRAVITY,
+- **Modes**: SOLO, TEAMS (no friendly fire) or OUTBREAK (one robot starts with pink eye and only a
+  penlight; whoever a pink-eyed robot knocks out, or stands beside for four seconds, catches it; the
+  clear-eyed keep their guns and win by lasting out the clock); one optional twist (LOW GRAVITY,
   BARE EYES, ONE SHOT); the host can have the session move to the next level after
   each round (`--rotate`). Bots at three skill levels use guns, second tricks and props.
 - **Looks and sound**: robot characters, 22 hats, sprays, loot capsules, ragdolls, kill

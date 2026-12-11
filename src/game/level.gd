@@ -47,7 +47,7 @@ const PROP_KINDS := {"Forklift": &"forklift", "PalletJack": &"jack", "Extinguish
 	"Cabinet": &"cabinet", "Opened": &"crate", "Breaker": &"breaker", "Whiteboard": &"whiteboard", "Standby": &"standby",
 	"Crane": &"crane", "Compactor": &"compactor", "Gate": &"gate",
 	"LineSwitch": &"line", "Welder": &"welder", "Paint": &"paint", "Lift": &"lift",
-	"Gantry": &"gantry", "Reefer": &"reefer"}
+	"Gantry": &"gantry", "Reefer": &"reefer", "Points": &"points"}
 
 func props() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []

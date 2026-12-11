@@ -24,6 +24,7 @@ const KINDS := {
 	&"lift": ["CALL THE LIFT\nit goes to the other floor: stay out from under it", 4.0],
 	&"gantry": ["SET THE CONTAINER DOWN\nit lands wherever the crane has carried it", 10.0],
 	&"reefer": ["OPEN THE REEFER\ncold fog pours out across the lane", 22.0],
+	&"points": ["THROW THE POINTS\na wagon rolls down the siding: cover that moves, and it does not stop", 16.0],
 }
 ## The factory's belts carry whoever stands on them. Where the kiosks riding a
 ## belt are depends only on the time left in the round and on `line_base`, which
@@ -43,12 +44,42 @@ const GANTRY_HALF := Vector2(3.3, 1.5)       # half the container's footprint: a
 const REEFER_S := 11.0
 const REEFER_REACH := [5.0, 8.6]             # metres out from the middle of the box to each cloud
 const LIFT_S := 3.0
+## The rail yard's freight train runs the main line to a timetable that depends
+## only on the time left in the round, like the cranes: every machine agrees
+## where it is without being told. Distances are along the "train" place's own X.
+const TRAIN_CYCLE_S := 50.0
+const TRAIN_WARN_S := 6.0                    # bell and lights before its nose is out of the tunnel
+const TRAIN_PASS_AT := 42.0                  # seconds into each cycle that the nose enters the yard
+const TRAIN_SPEED := 20.0
+const TRAIN_LENGTH := 81.0
+const TRAIN_FROM := -38.0                    # where the nose enters
+const TRAIN_HALF := 1.75                     # half the width of what it sweeps
+const TRAIN_DAMAGE := 16
+## The loose wagon on the rail yard's siding: thrown points send it to the other end.
+const SHUNT_S := 12.0
+const SHUNT_REACH := 23.0                    # how far either side of the "siding" place its middle goes
+const SHUNT_HALF := Vector2(6.4, 1.7)        # half its footprint: along the siding, across it
 
 
 ## How far along its sweep the welding arm has swung, in its console's own space.
 ## Where the gantry's load hangs, in the space of the level's "gantry" place.
 static func gantry_offset(round_left: float) -> Vector3:
 	return Vector3(GANTRY_SWEEP * sin(TAU * fmod(maxf(round_left, 0.0), GANTRY_CYCLE_S) / GANTRY_CYCLE_S), 0, 0)
+
+
+## Seconds into the freight train's cycle.
+static func train_clock(round_left: float) -> float:
+	return fmod(TRAIN_CYCLE_S - fmod(maxf(round_left, 0.0), TRAIN_CYCLE_S), TRAIN_CYCLE_S)
+
+
+## Where the train's nose is along the main line. Its tail is TRAIN_LENGTH behind.
+static func train_head(round_left: float) -> float:
+	return TRAIN_FROM + TRAIN_SPEED * (train_clock(round_left) - TRAIN_PASS_AT)
+
+
+## Where the loose wagon's middle is along the siding, `t` seconds after the points were thrown.
+static func shunt_at(t: float, to_east: bool) -> float:
+	return SHUNT_REACH * (2.0 * smoothstep(0.0, 1.0, clampf(t / SHUNT_S, 0.0, 1.0)) - 1.0) * (1.0 if to_east else -1.0)
 
 
 static func weld_offset(round_left: float) -> Vector3:
@@ -86,6 +117,9 @@ var belts: Array = []            # { pos, fwd, half_len, half_wid }
 var line_dir := 1.0
 var line_base := 0.0
 var lift_up := false
+var wagon_east := false          # which end of the siding the loose wagon is at, or heading for
+var wagon_t0 := 0                # when the points were last thrown (0: never)
+var train_hit: Dictionary = {}   # who the train has already hit on this pass
 
 
 func setup(server_: RefCounted, game_: Node, found: Array) -> void:
@@ -100,6 +134,11 @@ func setup(server_: RefCounted, game_: Node, found: Array) -> void:
 			var x: Transform3D = places[key]
 			belts.append({"pos": x.origin, "fwd": -x.basis.z.normalized(), "half_len": float(key.get_slice("_", 2)) * 0.05,
 				"half_wid": float(key.get_slice("_", 3)) * 0.05})
+
+
+## Where the loose wagon's middle is along the siding right now.
+func wagon_x() -> float:
+	return -SHUNT_REACH if wagon_t0 == 0 else shunt_at((Time.get_ticks_msec() - wagon_t0) / 1000.0, wagon_east)
 
 
 ## The velocity of the moving floor under a point, or zero.
@@ -232,6 +271,17 @@ func request_use(id: int, idx: int, facing: Vector3) -> void:
 				fog.append(at_cloud)
 				smokes.append({"pos": at_cloud, "until": now + int(REEFER_S * 1000.0)})
 			game.broadcast(&"_ev_prop", [idx, &"fog", [fog, REEFER_S]])
+		&"points":
+			for j in props.size():               # both levers work the one wagon
+				if props[j]["kind"] == &"points" and not props[j]["run"].is_empty():
+					return
+			wagon_east = not wagon_east
+			wagon_t0 = now
+			p["run"] = {"shunt": true, "t0": now, "hit": [], "by": id}
+			for j in props.size():
+				if props[j]["kind"] == &"points":
+					props[j]["ready_at"] = p["ready_at"]
+			game.broadcast(&"_ev_prop", [idx, &"shunt", [wagon_east, SHUNT_S]])
 		&"gate":
 			var open: bool = not p.get("open", false)
 			p["open"] = open
@@ -254,6 +304,8 @@ func shot_at(point: Vector3) -> void:
 
 func tick() -> void:
 	var now := Time.get_ticks_msec()
+	if places.has("train"):
+		_train_tick(now)
 	for i in props.size():
 		var p: Dictionary = props[i]
 		var run: Dictionary = p["run"]
@@ -317,6 +369,29 @@ func tick() -> void:
 			elif t >= GANTRY_DROP[0] + GANTRY_DROP[1] + GANTRY_DROP[2]:
 				p["run"] = {}
 			continue
+		if run.has("shunt"):
+			# Rolling: whoever is on the siding ahead of the wagon is run into.
+			if t >= SHUNT_S:
+				p["run"] = {}
+			elif t > 0.8 and t < SHUNT_S - 0.8:
+				var road: Transform3D = places.get("siding", Transform3D(Basis.IDENTITY, p["pos"]))
+				var way := 1.0 if wagon_east else -1.0
+				var at: Vector3 = road * Vector3(shunt_at(t, wagon_east), 0, 0)
+				for id: int in Net.players:
+					if run["hit"].has(id) or not server.last.has(id) or not server.state(id)["alive"]:
+						continue
+					var gap: Vector3 = road.basis.inverse() * (server.last[id]["pos"] - at)
+					if gap.x * way > 0.0 and absf(gap.x) < SHUNT_HALF.x and absf(gap.z) < SHUNT_HALF.y and gap.y < 3.0 and gap.y > -1.0:
+						run["hit"].append(id)
+						var shove: Vector3 = (road.basis.x.normalized() * way + road.basis.z.normalized() * signf(gap.z + 0.001) * 0.8 + Vector3.UP * 0.5).normalized() * 8.0
+						if id < 0:
+							if game.bots != null:
+								game.bots.shove(id, shove)
+						else:
+							game.send_to(id, &"_ev_knock", [shove])
+						server.state(id)["safe_until"] = 0
+						server.damage(id, 6, run["by"], &"loose wagon", [], &"", at)
+			continue
 		if run.has("crush"):
 			if t >= CRUSH[0] and not run.has("shut"):
 				run["shut"] = true
@@ -368,9 +443,34 @@ func sync_to(id: int) -> void:
 			game.send_to(id, &"_ev_prop", [i, &"at", [props[i]["pos"]]])
 		elif props[i]["kind"] == &"line" and (line_dir != 1.0 or line_base != 0.0):
 			game.send_to(id, &"_ev_prop", [i, &"line", [line_dir, line_base]])
+		elif props[i]["kind"] == &"points" and wagon_east:
+			game.send_to(id, &"_ev_prop", [i, &"shunt", [true, 0.05]])
 		elif props[i]["kind"] == &"lift" and lift_up:
 			game.send_to(id, &"_ev_prop", [i, &"lift", [true, 0.05]])
 			break
+
+
+## The freight train: while it is in the yard, whoever is on the main line where it is gets hit by it, once a pass.
+func _train_tick(now: int) -> void:
+	var head := train_head((server.round_ends_msec - now) / 1000.0)
+	if head < TRAIN_FROM - 2.0 or head - TRAIN_LENGTH > -TRAIN_FROM + 2.0:
+		train_hit.clear()
+		return
+	var line: Transform3D = places["train"]
+	for id: int in Net.players:
+		if train_hit.has(id) or not server.last.has(id) or not server.state(id)["alive"]:
+			continue
+		var gap: Vector3 = line.affine_inverse() * (server.last[id]["pos"] as Vector3)
+		if gap.x < head + 0.8 and gap.x > head - TRAIN_LENGTH and absf(gap.z) < TRAIN_HALF and gap.y < 4.4 and gap.y > -1.0:
+			train_hit[id] = true
+			var shove: Vector3 = (line.basis.x.normalized() * 0.8 + line.basis.z.normalized() * (1.0 if gap.z >= 0.0 else -1.0) + Vector3.UP * 0.55).normalized() * 13.0
+			if id < 0:
+				if game.bots != null:
+					game.bots.shove(id, shove)
+			else:
+				game.send_to(id, &"_ev_knock", [shove])
+			server.damage(id, TRAIN_DAMAGE, 0, &"freight train", [], &"", line * Vector3(head, 1.5, 0.0))
+			_log(id, &"train")
 
 
 ## Hurts and throws everyone standing within `radius` of a point, once each per run.

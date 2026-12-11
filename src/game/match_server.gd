@@ -109,6 +109,8 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 	round_seconds = float(Net.settings["round_seconds"])
 	round_ends_msec = Time.get_ticks_msec() + int(round_seconds * 1000.0)
 	props.setup(self, game, game.level.props())
+	if Net.outbreak():
+		_outbreak_reset()
 	for point: Dictionary in game.level.pickup_points():
 		if Net.twist() == "bare" and point["kind"] in [&"glasses", &"contacts"]:
 			continue
@@ -211,6 +213,8 @@ func _start_round(now: int) -> void:
 		s["clinic"] = -1
 		score(id)
 		_respawn(id, s, now)
+	if Net.outbreak():
+		_outbreak_reset()
 	game.broadcast(&"_ev_scores", [scores])
 
 
@@ -229,7 +233,17 @@ func _awards() -> Array:
 				best_name = scores[id]["name"]
 		if best > 0:
 			out.append([spec[0], best_name, "%d %s" % [best, spec[2]]])
-	if Net.teams_on():
+	if Net.outbreak():
+		var clear := PackedStringArray()
+		for id: int in Net.players:
+			if Net.team_of(id) == 0:
+				clear.append(str(Net.players[id]["name"]))
+		if clear.is_empty():
+			out.push_front(["OUTBREAK", "EVERYONE", "pink eye all round"])
+		else:
+			out.push_front(["CONTAINED", ", ".join(clear.slice(0, 3)) + (" and %d more" % (clear.size() - 3) if clear.size() > 3 else ""),
+				"%d still clear-eyed" % clear.size()])
+	elif Net.teams_on():
 		var total := [0, 0]
 		for id: int in scores:
 			if Net.team_of(id) >= 0:
@@ -329,6 +343,7 @@ func tick(delta: float) -> void:
 	_tick_round(now)
 	if not round_active:
 		return
+	_tick_outbreak(now)
 	_tick_rockets(delta)
 	_tick_bolts(delta)
 	props.tick()
@@ -1081,7 +1096,10 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 		_set_aid(victim, &"", 0, 0.0, &"")       # death wipes everything
 		v["weapons"] = _spawn_loadout()
 		v["held"] = 0
-		_cure_pink(victim, v, &"death", 0)
+		if not Net.outbreak():
+			_cure_pink(victim, v, &"death", 0)
+		elif Net.team_of(attacker) == 1 and Net.team_of(victim) == 0:
+			_infect(victim, attacker)       # knocked out by pink eye: they come back with it
 		score(victim)["deaths"] += 1
 		_tap("death", {"victim": victim, "attacker": attacker, "weapon": weapon_id, "tag": tag, "pos": last[victim]["pos"] if last.has(victim) else Vector3.ZERO,
 			"lived_s": (Time.get_ticks_msec() - int(v["life_start"])) / 1000.0})
@@ -1095,11 +1113,81 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 		game.broadcast(&"_ev_scores", [scores])
 
 
+# ---- outbreak ------------------------------------------------------------------
+
+const OUTBREAK_REACH := 2.0          ## metres: this close to a pink-eyed robot counts as exposure
+const OUTBREAK_EXPOSURE_S := 4       ## seconds of it in a row to catch it
+var _outbreak_grace := 0        ## msec: no patient zero is picked before this
+var _outbreak_check := 0
+
+## Everyone clear-eyed again: the start of a round, or of a match.
+func _outbreak_reset() -> void:
+	for id: int in Net.players:
+		Net.set_team(id, 0, false)
+		if scores.has(id):
+			scores[id]["team"] = 0
+		var s := state(id)
+		if s["pink"]:
+			s["pink"] = false
+			game.broadcast(&"_ev_pink", [id, false, &"outbreak"])
+	Net.push_roster()
+	_outbreak_grace = Time.get_ticks_msec() + 5000
+
+
+func _infect(id: int, by: int) -> void:
+	Net.set_team(id, 1)
+	score(id)["team"] = 1
+	var s := state(id)
+	s["pink"] = true
+	# It spreads by touch: the pink-eyed put the guns down and keep the penlight.
+	s["weapons"] = _spawn_loadout()
+	s["held"] = 0
+	s["reload_done"] = 0
+	_send_weapons(id, s)
+	game.broadcast(&"_ev_pink", [id, true, &"outbreak"])
+	game.broadcast(&"_ev_scores", [scores])
+	_tap("outbreak", {"who": id, "by": by})
+
+
+## Once a second: somebody must have it (patient zero at the start, or a new one
+## if the last pink-eyed robot left), and when nobody is left to catch it the round is over.
+func _tick_outbreak(now: int) -> void:
+	if not Net.outbreak() or now < _outbreak_check:
+		return
+	_outbreak_check = now + 1000
+	if now < _outbreak_grace or Net.players.size() < 2:
+		return
+	var clear: Array = []
+	for id: int in Net.players:
+		if int(Net.players[id].get("team", 0)) == 0:
+			clear.append(id)
+	if clear.size() == Net.players.size():
+		_infect(clear[randi() % clear.size()], 0)
+		return
+	if clear.is_empty():
+		round_ends_msec = now
+		return
+	# It is catching: four seconds within arm's reach of a pink-eyed robot and you have it too.
+	for id: int in clear:
+		var s := state(id)
+		var near := 0
+		if s["alive"] and last.has(id):
+			for other: int in Net.players:
+				if int(Net.players[other].get("team", 0)) == 1 and last.has(other) and state(other)["alive"] \
+						and (last[other]["pos"] as Vector3).distance_to(last[id]["pos"]) < OUTBREAK_REACH:
+					near = other
+					break
+		s["exposed"] = (int(s.get("exposed", 0)) + 1) if near != 0 else 0
+		if int(s["exposed"]) >= OUTBREAK_EXPOSURE_S:
+			s["exposed"] = 0
+			_infect(id, near)
+
+
 # ---- conjunctivitis --------------------------------------------------------------
 
 ## Checked once a second per player. Cosmetic for now (see VisionState.pink).
 func _tick_pink(id: int, s: Dictionary, pos: Vector3, now: int) -> void:
-	if not bool(Net.settings["conjunctivitis"]) or s["pink"] or now < int(s["pink_immune_until"]):
+	if Net.outbreak() or not bool(Net.settings["conjunctivitis"]) or s["pink"] or now < int(s["pink_immune_until"]):
 		return
 	var catch := (now - int(s["life_start"])) >= int(pink_after_s * 1000.0) and int(s["life_damage"]) >= pink_after_damage
 	if not catch:
@@ -1210,7 +1298,8 @@ func exam_key(id: int, letter: String) -> void:
 		if s["aid"] == &"glasses" or s["aid"] == &"contacts":
 			s["lens_power"] = float(s["rx"][0])
 			game.send_to(id, &"_ev_lens", [s["lens_power"], true])
-		_cure_pink(id, s, &"exam", PINK_IMMUNITY_MS)
+		if not Net.outbreak():
+			_cure_pink(id, s, &"exam", PINK_IMMUNITY_MS)       # in an outbreak nothing clears it
 		score(id)["exams"] += 1
 		game.broadcast(&"_ev_scores", [scores])
 		_end_exam(id, s, 1)
@@ -1356,6 +1445,8 @@ func _try_pickups(id: int, s: Dictionary, pos: Vector3, now: int) -> void:
 			_take_pickup(pid, now)
 			_set_aid(id, kind, p["lens_hp"], p["worn_s"], &"fitted", p["power"])
 			return
+		if Net.outbreak() and Net.team_of(id) == 1:
+			continue          # the pink-eyed carry the penlight and nothing else
 		var slot := int(def.slot)
 		if s["weapons"].has(slot):
 			var w: Dictionary = s["weapons"][slot]

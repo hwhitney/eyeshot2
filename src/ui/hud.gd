@@ -501,11 +501,16 @@ func _process(delta: float) -> void:
 	_timer.text = "" if game.round_over else "%d:%02d" % [left / 60, left % 60]
 	if Net.teams_on() and not game.round_over:
 		var total := [0, 0]
-		for id: int in game.scores:
-			if Net.team_of(id) >= 0:
-				total[Net.team_of(id)] += int(game.scores[id].get("kills", 0))
+		if Net.outbreak():
+			for id: int in Net.players:       # heads, not knock-outs: how many are still clear
+				total[clampi(Net.team_of(id), 0, 1)] += 1
+		else:
+			for id: int in game.scores:
+				if Net.team_of(id) >= 0:
+					total[Net.team_of(id)] += int(game.scores[id].get("kills", 0))
 		var mine := Net.team_of(multiplayer.get_unique_id())
-		_timer.text += "\n%s%s %d  ·  %d %s%s" % ["▸" if mine == 0 else "", Net.TEAM_NAMES[0], total[0], total[1], Net.TEAM_NAMES[1], "◂" if mine == 1 else ""]
+		var sides := Net.team_names()
+		_timer.text += "\n%s%s %d  ·  %d %s%s" % ["▸" if mine == 0 else "", sides[0], total[0], total[1], sides[1], "◂" if mine == 1 else ""]
 	_timer.add_theme_color_override("font_color", C_BAD if left <= 30 else C_TEXT)
 	var show_board: bool = game.round_over or Input.is_action_pressed(&"scoreboard")
 	_board_box.visible = show_board
@@ -609,7 +614,7 @@ func _process(delta: float) -> void:
 	var ids := Net.players.keys()
 	ids.sort()
 	for id: int in ids:
-		var side := ("  " + Net.TEAM_NAMES[Net.team_of(id)].left(1)) if Net.team_of(id) >= 0 else ""
+		var side := ("  " + Net.team_names()[Net.team_of(id)].left(1)) if Net.team_of(id) >= 0 else ""
 		names.append(str(Net.players[id]["name"]) + ("  (host)" if id == 1 else "") + side)
 	_roster.text = "%s\n%s%s" % [Net.server_name.to_upper(), (str(Net.TWISTS[Net.twist()][0]) + "\n") if Net.twist() != "none" else "", "\n".join(names)]
 
@@ -640,7 +645,9 @@ func _board_text() -> String:
 	for i in rows.size():
 		var r: Dictionary = rows[i]
 		var colour := "#ffce5e" if (i == 0 and game.round_over) else "#e9e4f7"
-		if Net.teams_on():
+		if Net.outbreak():
+			colour = "#7fdfee" if int(r.get("team", 0)) == 0 else "#ff8fbc"
+		elif Net.teams_on():
 			colour = "#b9a6ff" if int(r.get("team", 0)) == 0 else "#ffb469"
 		text += "[cell][color=%s]%s    [/color][/cell][cell]%d[/cell][cell]%d[/cell][cell]%d[/cell][cell]%d[/cell]" % [
 			colour, r["name"], r["kills"], r["deaths"], r["eyeshots"], r["exams"]]

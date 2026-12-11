@@ -25,7 +25,8 @@ const NAME_MAX := 16
 ## automated tests are written against; it is the default so they keep working.
 const LEVELS := {"greybox": "res://levels/greybox/greybox.tscn", "warehouse": "res://levels/warehouse/warehouse.tscn", "scrapyard": "res://levels/scrapyard/scrapyard.tscn",
 	"factory": "res://levels/factory/factory.tscn",
-	"docks": "res://levels/docks/docks.tscn"}
+	"docks": "res://levels/docks/docks.tscn",
+	"railyard": "res://levels/railyard/railyard.tscn"}
 ## Two-eyed heads a player can pick: id -> name shown in the menu.
 const HEADS := {"a": "VISOR", "b": "BINOCULAR", "c": "DOME", "e": "SLAB"}
 
@@ -111,7 +112,7 @@ func leave() -> void:
 
 ## Server only. Bots are roster entries with negative ids, so every peer shows
 ## them like any other player.
-const LEVEL_TITLES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE", "docks": "THE DOCKS"}
+const LEVEL_TITLES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE", "docks": "THE DOCKS", "railyard": "THE RAIL YARD"}
 
 # ---- level rotation ---------------------------------------------------------
 ## The level after this one, in the order the menu lists them.
@@ -164,7 +165,40 @@ const TEAM_NAMES: Array[String] = ["VIOLET", "AMBER"]
 const TEAM_COLORS: Array[Color] = [Color("5736d9"), Color("ff9a3a")]
 
 func teams_on() -> bool:
-	return str(settings.get("mode", "solo")) == "teams"
+	return str(settings.get("mode", "solo")) in ["teams", "outbreak"]
+
+
+## OUTBREAK: one robot starts the round with conjunctivitis, and whoever a
+## pink-eyed robot knocks out comes back with it. The sides are 0 CLEAR, 1 PINK.
+const OUTBREAK_NAMES: Array[String] = ["CLEAR", "PINK"]
+const OUTBREAK_COLORS: Array[Color] = [Color("2fb8c9"), Color("ff5f9e")]
+
+func outbreak() -> bool:
+	return str(settings.get("mode", "solo")) == "outbreak"
+
+
+func team_names() -> Array[String]:
+	return OUTBREAK_NAMES if outbreak() else TEAM_NAMES
+
+
+func team_colors() -> Array[Color]:
+	return OUTBREAK_COLORS if outbreak() else TEAM_COLORS
+
+
+## Host only: move a player to a side in the middle of a match. `tell` false
+## when more changes follow at once (the last one, or push_roster, tells everyone).
+func set_team(id: int, team: int, tell: bool = true) -> void:
+	if not multiplayer.is_server() or not players.has(id):
+		return
+	players[id]["team"] = team
+	if tell:
+		push_roster()
+
+
+func push_roster() -> void:
+	if multiplayer.is_server():
+		_send_roster()
+		roster_changed.emit()
 
 
 ## 0 or 1 in a team game, -1 otherwise. Everyone is given a side when they join,
@@ -178,6 +212,8 @@ func same_team(a: int, b: int) -> bool:
 
 
 func _smaller_team() -> int:
+	if outbreak():
+		return 0            # everyone arrives clear-eyed
 	var count := [0, 0]
 	for id: int in players:
 		count[int(players[id].get("team", 0)) % 2] += 1

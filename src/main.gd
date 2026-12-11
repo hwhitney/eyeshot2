@@ -39,6 +39,8 @@ func _ready() -> void:
 		Net.settings["twist"] = str(_args["twist"])
 	if _args.has("teams"):
 		Net.settings["mode"] = "teams"
+	if _args.get("mode", "") in ["solo", "teams", "outbreak"]:
+		Net.settings["mode"] = str(_args["mode"])
 	Net.settings["bot_tier"] = str(_args.get("bot-tier", Net.settings["bot_tier"]))
 	Net.settings["round_seconds"] = float(_args.get("round-seconds", Net.settings["round_seconds"]))
 	if _args.has("playtest"):

@@ -48,7 +48,7 @@ var _spray_big: TextureRect
 var _locker_note: Label
 var _tip: Label
 var _clock := 0.0
-const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE", "docks": "THE DOCKS"}
+const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE", "docks": "THE DOCKS", "railyard": "THE RAIL YARD"}
 const ROUNDS := [300, 600, 900]
 const TIPS: Array[String] = [
 	"You spawn with your own prescription. Find glasses or contacts that match it.",
@@ -92,7 +92,7 @@ func _on_host_pressed() -> void:
 	Net.settings["bots"] = 3 if str(Net.settings.get("playtest_dir", "")) != "" else int(_bots.value)
 	Net.settings["level"] = _level.get_item_metadata(_level.selected)
 	Net.settings["round_seconds"] = ROUNDS[_round.selected]
-	Net.settings["mode"] = "teams" if _mode.selected == 1 else "solo"
+	Net.settings["mode"] = ["solo", "teams", "outbreak"][clampi(_mode.selected, 0, 2)]
 	Net.settings["twist"] = Net.TWISTS.keys()[_twist.selected]
 	Net.settings["rotate"] = _rotate.selected == 1
 	Net.settings["bot_tier"] = ["easy", "medium", "hard"][_tier.selected]
@@ -374,6 +374,7 @@ func _page_play() -> Control:
 	_mode = OptionButton.new()
 	_mode.add_item("SOLO")
 	_mode.add_item("TEAMS")
+	_mode.add_item("OUTBREAK")
 	_style_field(_mode)
 	sides.add_child(_mode)
 	row.add_child(sides)
@@ -421,6 +422,7 @@ const LEVEL_BLURBS := {
 	"scrapyard": "Open ground under a turning crane magnet. A compactor makes a risky shortcut.",
 	"factory": "Two running belts that carry you, a welding arm, a paint booth and a freight lift.",
 	"docks": "A container quay at dusk: decks on the stacks, a gantry crane that sets its load down, a reefer full of fog.",
+	"railyard": "A freight yard on a snowy morning. A train comes through the middle when the bell rings; the points send a wagon rolling.",
 }
 
 func _show_level() -> void:
