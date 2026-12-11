@@ -16,6 +16,7 @@ Controls="*res://src/core/controls.gd"
 Prefs="*res://src/core/prefs.gd"
 Net="*res://src/net/net.gd"
 Lan="*res://src/net/lan.gd"
+Sfx="*res://src/core/sfx.gd"
 
 [display]
 

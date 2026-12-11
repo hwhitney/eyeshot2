@@ -86,6 +86,8 @@ var _fov := BASE_FOV
 @onready var _collider: CollisionShape3D = $Collider
 
 
+var _walked := 0.0
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and not frozen:
 		var sens := MOUSE_SENSITIVITY * Prefs.sensitivity * lerpf(1.0, scope_fov / maxf(Prefs.fov, 1.0), scope)
@@ -100,6 +102,11 @@ func _physics_process(delta: float) -> void:
 	wish.y = 0.0
 	wish = wish.normalized() if wish.length_squared() > 0.0001 else Vector3.ZERO
 	var grounded := is_on_floor()
+	if grounded and not frozen:
+		_walked += Vector2(velocity.x, velocity.z).length() * delta
+		if _walked > 2.3:
+			_walked = 0.0
+			Sfx.play(&"step", Vector3.INF, -12.0, 0.12)
 
 	_update_squint(active, delta)
 	_update_crouch_and_slide(active, grounded, wish)

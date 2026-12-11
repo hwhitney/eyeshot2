@@ -2,6 +2,7 @@ extends Control
 
 const Eyebot := preload("res://src/characters/eyebot.gd")
 const Cosmetics := preload("res://src/cosmetics/cosmetics.gd")
+const Weapons := preload("res://src/weapons/weapons.gd")
 ## The title screen: the hall itself behind, your robot standing in it, and a
 ## column of pages down the left (play, join, locker, settings).
 
@@ -29,6 +30,7 @@ var _host_btn: Button
 var _join_btn: Button
 var _level: OptionButton
 var _round: OptionButton
+var _mode: OptionButton
 var _level_shot: TextureRect
 var _level_blurb: Label
 var _pages: Dictionary = {}        # name -> Control
@@ -79,6 +81,7 @@ func _on_host_pressed() -> void:
 	Net.settings["bots"] = 3 if str(Net.settings.get("playtest_dir", "")) != "" else int(_bots.value)
 	Net.settings["level"] = _level.get_item_metadata(_level.selected)
 	Net.settings["round_seconds"] = ROUNDS[_round.selected]
+	Net.settings["mode"] = "teams" if _mode.selected == 1 else "solo"
 	Net.settings["bot_tier"] = ["easy", "medium", "hard"][_tier.selected]
 	var err := Net.host(Net.DEFAULT_PORT, false)
 	if err != OK:
@@ -239,7 +242,7 @@ func _build() -> void:
 	tabs.position = Vector2(60, 196)
 	tabs.add_theme_constant_override("separation", 4)
 	add_child(tabs)
-	for spec: Array in [["play", "PLAY"], ["join", "JOIN A GAME"], ["locker", "LOCKER"], ["settings", "SETTINGS"], ["quit", "QUIT"]]:
+	for spec: Array in [["play", "PLAY"], ["join", "JOIN A GAME"], ["locker", "LOCKER"], ["guide", "FIELD GUIDE"], ["settings", "SETTINGS"], ["quit", "QUIT"]]:
 		var b := Button.new()
 		b.text = spec[1]
 		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -259,6 +262,7 @@ func _build() -> void:
 	_pages["join"] = _page_join()
 	_pages["locker"] = _page_locker()
 	_pages["settings"] = _page_settings()
+	_pages["guide"] = _page_guide()
 	for key: String in _pages:
 		holder.add_child(_pages[key])
 
@@ -321,7 +325,7 @@ func _page_play() -> Control:
 	_show_level()
 
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 10)
+	row.add_theme_constant_override("separation", 6)
 	var left := VBoxContainer.new()
 	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	left.add_child(_dim_label("ROBOTS"))
@@ -350,6 +354,15 @@ func _page_play() -> Control:
 	_style_field(_round)
 	right.add_child(_round)
 	row.add_child(right)
+	var sides := VBoxContainer.new()
+	sides.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sides.add_child(_dim_label("SIDES"))
+	_mode = OptionButton.new()
+	_mode.add_item("SOLO")
+	_mode.add_item("TEAMS")
+	_style_field(_mode)
+	sides.add_child(_mode)
+	row.add_child(sides)
 	col.add_child(row)
 
 	_host_btn = Button.new()
@@ -544,11 +557,56 @@ func _page_settings() -> Control:
 	return box
 
 
+## Every gun, what its second trick is, and the real condition it gives you.
+func _page_guide() -> Control:
+	var box := _panel()
+	box.custom_minimum_size = Vector2(600, 0)
+	var col: VBoxContainer = box.get_child(0)
+	col.add_child(_dim_label("THE GUNS AND WHAT THEY DO TO AN EYE"))
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 380)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	list.add_theme_constant_override("separation", 12)
+	scroll.add_child(list)
+	var slots := ["MELEE", "SIDEARM", "HEAVY"]
+	for def: WeaponDef in Weapons.ALL:
+		var entry := VBoxContainer.new()
+		entry.add_theme_constant_override("separation", 1)
+		var head := HBoxContainer.new()
+		var title := _text(def.display_name, 17, Color("ff9a3a"), 0)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(title)
+		head.add_child(_dim_label(slots[int(def.slot)]))
+		entry.add_child(head)
+		for line: String in def.card_lines:
+			var l := _text(line, 13, C_TEXT, 0)
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			entry.add_child(l)
+		var seen: Array[StringName] = []
+		for cond: StringName in def.conditions:
+			if cond in seen:
+				continue
+			seen.append(cond)
+			for c: ConditionDef in VisionState.DEFS:
+				if c.id == cond and c.card_text != "":
+					var l := _text(c.card_text, 12, C_CYAN, 0)
+					l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+					entry.add_child(l)
+		list.add_child(entry)
+	col.add_child(_dim_label("Glasses and contacts fix blur, not these. They wear off with time."))
+	return box
+
+
 func _num(v: float) -> String:
 	return "%d" % roundi(v) if v >= 10.0 else "%.2f" % v
 
 
 func _show_page(which: String) -> void:
+	if is_inside_tree() and _clock > 0.3:
+		Sfx.play(&"ui_click")
 	if which == "quit":
 		get_tree().quit()
 		return

@@ -311,6 +311,15 @@ func _choose_goal(b: Dictionary, s: Dictionary) -> Vector3:
 	var best := _nearest_pickup(b, want)
 	if best != Vector3.INF:
 		return best
+	# Kitted out and healthy: a heavy gun is worth a short detour, not a trek.
+	if want.is_empty() and not s["weapons"].has(int(WeaponDef.Slot.HEAVY)):
+		var heavies: Array[StringName] = []
+		for w in Weapons.ALL:
+			if int(w.slot) == int(WeaponDef.Slot.HEAVY):
+				heavies.append(w.id)
+		var near := _nearest_pickup(b, heavies)
+		if near != Vector3.INF and near.distance_to(b["pos"]) < 22.0:
+			return near
 	return NavigationServer3D.map_get_random_point(_map, 1, false)
 
 
@@ -402,7 +411,7 @@ func _nearest_visible(b: Dictionary, sight: float) -> int:
 	var best := 0
 	var best_d := sight
 	for id: int in Net.players:
-		if id == b["id"] or not server.last.has(id) or not server.state(id)["alive"]:
+		if id == b["id"] or not server.last.has(id) or not server.state(id)["alive"] or Net.same_team(id, b["id"]):
 			continue
 		# Nobody is hunted in their first moments back: time to get bearings.
 		if Time.get_ticks_msec() - int(server.state(id)["life_start"]) < SPAWN_GRACE_MS:

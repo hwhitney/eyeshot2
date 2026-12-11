@@ -36,6 +36,7 @@ var alive := true:
 		visible = value and _has_state
 var _last_state_msec := 0
 var _speed := 0.0
+var _walked := 0.0
 var _label: Label3D
 
 
@@ -92,5 +93,12 @@ func _process(delta: float) -> void:
 	if Time.get_ticks_msec() - _last_state_msec > 250 and body != null:
 		body.move_speed = 0.0
 	var k := 1.0 - exp(-18.0 * delta)
+	var before := global_position
 	global_position = global_position.lerp(_target_pos, k)
+	# Footsteps you can hear coming; crouched robots make none.
+	if alive and body != null and body.crouch < 0.5:
+		_walked += Vector2(global_position.x - before.x, global_position.z - before.z).length()
+		if _walked > 2.1:
+			_walked = 0.0
+			Sfx.play(&"step", global_position, 2.0, 0.12)
 	rotation.y = lerp_angle(rotation.y, _target_yaw, k)

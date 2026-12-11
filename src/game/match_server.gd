@@ -203,6 +203,14 @@ func _awards() -> Array:
 				best_name = scores[id]["name"]
 		if best > 0:
 			out.append([spec[0], best_name, "%d %s" % [best, spec[2]]])
+	if Net.teams_on():
+		var total := [0, 0]
+		for id: int in scores:
+			if Net.team_of(id) >= 0:
+				total[Net.team_of(id)] += int(scores[id]["kills"])
+		var lead := 0 if total[0] >= total[1] else 1
+		out.push_front(["DRAW" if total[0] == total[1] else "WINNING TEAM", Net.TEAM_NAMES[lead] if total[0] != total[1] else "BOTH",
+			"%d to %d" % [total[lead], total[1 - lead]]])
 	return out
 
 
@@ -985,6 +993,8 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 		return
 	if attacker != 0 and Time.get_ticks_msec() < int(v.get("safe_until", 0)):
 		return            # just back on their feet
+	if Net.same_team(attacker, victim):
+		return            # no friendly fire: not damage, not conditions
 	if attacker != 0:
 		score(victim)["soaked"] += amount
 		v["life_damage"] = int(v["life_damage"]) + amount

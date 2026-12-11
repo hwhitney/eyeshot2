@@ -152,6 +152,7 @@ func _ready() -> void:
 	level.name = "Level"
 	add_child(level)
 	move_child(level, 0)
+	Sfx.ambience(Net.level_id())
 	var spawn_weapon := Weapons.get_def(Weapons.SPAWN_WEAPON)
 	loadout = {int(spawn_weapon.slot): {"id": spawn_weapon.id, "mag": 0, "reserve": 0}}
 	stations = level.stations()
@@ -205,6 +206,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	Sfx.ambience("")
 	if not Net.is_dedicated:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -765,7 +767,7 @@ func _sync_remotes() -> void:
 		add_child(r)
 		r.body.hat = Net.hat_of(id)
 		# Until cosmetics exist, everyone gets a readable colour from the 12 free ones.
-		r.body.body_color = BODY_COLORS[absi(id) % BODY_COLORS.size()]
+		r.body.body_color = Net.TEAM_COLORS[Net.team_of(id)] if Net.team_of(id) >= 0 else BODY_COLORS[absi(id) % BODY_COLORS.size()]
 		_remotes[id] = r
 	for id: int in _remotes.keys():
 		if not Net.players.has(id):
@@ -809,6 +811,7 @@ func _ev_aid(id: int, kind: StringName, lens_hp: int, wear_left: float, reason: 
 		_remotes[id].body.aid = kind
 	if id != multiplayer.get_unique_id() or local_player == null:
 		return
+	Sfx.play(&"shatter" if reason == &"shattered" else (&"pickup" if kind != &"" else &"empty"))
 	vision.aid = kind
 	vision.lens_hp = lens_hp
 	vision.wear_left = wear_left
@@ -906,6 +909,7 @@ func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
 		_streaks.clear()
 		_first_called = false
 	if phase == 1:
+		Sfx.play(&"round_end")
 		stats["rounds_ended"] += 1
 		results = data
 		var total := 0
@@ -932,6 +936,7 @@ func _ev_scores(new_scores: Dictionary) -> void:
 func _ev_vitals(new_hp: int, new_armor: int) -> void:
 	if new_hp > hp and hud != null:
 		hud.show_notice("+%d HP" % (new_hp - hp))
+		Sfx.play(&"pickup")
 	hp = new_hp
 	armor = new_armor
 
@@ -969,6 +974,7 @@ func _ev_exam(outcome: int, station: int, line: int, idx: int, text: String) -> 
 	var kiosk: Node3D = stations[station].get("node")
 	if outcome == 0:
 		exam = {"station": station, "line": line, "idx": idx, "text": text}
+		Sfx.play(&"exam_letter")
 		kiosk.show_line(text, line, idx)
 		return
 	exam = {}
@@ -976,10 +982,12 @@ func _ev_exam(outcome: int, station: int, line: int, idx: int, text: String) -> 
 		1:
 			stats["exams_passed"] += 1
 			kiosk.show_message(Eggs.exam_text(true), Color("5eff8f"))
+			Sfx.play(&"exam_pass")
 			hud.show_notice("20/20 — ARMOR GRANTED")
 		2:
 			stats["exams_failed"] += 1
 			kiosk.show_message(Eggs.exam_text(false), Color("ff5e5e"))
+			Sfx.play(&"exam_fail")
 			hud.show_notice("EXAM FAILED — one misread fails")
 		_:
 			kiosk.show_attract()
@@ -993,6 +1001,8 @@ func _ev_weapons(id: int, weapons: Dictionary, held_id: StringName) -> void:
 		_remotes[id].held_weapon = held_id
 	if id != multiplayer.get_unique_id() or local_player == null:
 		return
+	if weapons.size() > loadout.size():
+		Sfx.play(&"pickup_gun")
 	for slot: int in weapons:
 		if not loadout.has(slot) or loadout[slot]["id"] != weapons[slot]["id"]:
 			if weapons[slot]["id"] != Weapons.SPAWN_WEAPON:
@@ -1020,6 +1030,7 @@ func _ev_reload(id: int, weapon_id: StringName) -> void:
 	if id != multiplayer.get_unique_id() or local_player == null:
 		return
 	var def := Weapons.get_def(weapon_id)
+	Sfx.play(&"reload")
 	stats["reloads"] += 1
 	_reload_until_msec = Time.get_ticks_msec() + def.reload_ms
 	viewmodel.reload(def.reload_ms / 1000.0)
@@ -1030,6 +1041,7 @@ func _ev_reload(id: int, weapon_id: StringName) -> void:
 func _ev_bolt(bid: int, shooter: int, weapon_id: StringName, from: Vector3, dir: Vector3) -> void:
 	if Net.is_dedicated:
 		return
+	Sfx.shot(weapon_id, from, shooter == multiplayer.get_unique_id())
 	var fx := BoltFx.new()
 	fx.dir = dir
 	fx.speed = Weapons.get_def(weapon_id).bolt_speed
@@ -1078,6 +1090,7 @@ func _ev_rocket(rid: int, shooter: int, _weapon_id: StringName, origin: Vector3,
 	fx.origin = origin
 	fx.aim = aim
 	fx.speed = Weapons.get_def(_weapon_id).rocket_speed
+	Sfx.shot(_weapon_id, origin, shooter == multiplayer.get_unique_id())
 	fx.blob = _weapon_id != &"cannon"
 	# Our own rocket is seen leaving the cannon in our hands, not our face.
 	if shooter == multiplayer.get_unique_id() and viewmodel != null:
@@ -1097,6 +1110,7 @@ func _ev_stick(rid: int, at: Vector3) -> void:
 ## thing in the world, on the server too, so it stops shots and people alike.
 @rpc("authority", "call_remote", "reliable")
 func _ev_plate(foot: Vector3, yaw: float, seconds: float, _owner: int) -> void:
+	Sfx.play(&"plate", foot + Vector3(0, 1.0, 0))
 	var plate := TestPlate.new()
 	plate.seconds = seconds
 	add_child(plate)
@@ -1111,6 +1125,7 @@ func _ev_boom(rid: int, at: Vector3, radius: float) -> void:
 		_rockets[rid].queue_free()
 		_rockets.erase(rid)
 	ShotFx.boom(self, at, radius)
+	Sfx.play(&"boom", at, 4.0)
 	if level.has_method("jolt"):
 		level.jolt(at, at, 3.0)
 
@@ -1129,6 +1144,7 @@ func _ev_inspect(victim: int, seconds: float) -> void:
 func _ev_flash(at: Vector3) -> void:
 	if Net.is_dedicated or DisplayServer.get_name() == "headless":
 		return
+	Sfx.play(&"flash", at)
 	var bulb := OmniLight3D.new()
 	bulb.light_color = Color("f4f8ff")
 	bulb.light_energy = 40.0
@@ -1155,6 +1171,7 @@ func _ev_shot(shooter: int, weapon_id: StringName, from: Vector3, to: Vector3, h
 	if Net.is_dedicated:
 		return
 	var def := Weapons.get_def(weapon_id)
+	Sfx.shot(weapon_id, from, shooter == multiplayer.get_unique_id())
 	# Our own tracer leaves the gun in our hand, not our eye.
 	var start := from
 	if shooter == multiplayer.get_unique_id() and viewmodel != null:
@@ -1178,7 +1195,10 @@ func _ev_hit(victim: int, attacker: int, damage: int, hp_after: int, armor_after
 	var me := multiplayer.get_unique_id()
 	if local_player == null:
 		return
+	if attacker == me and victim != me:
+		Sfx.play(&"hit_eye" if tag == &"eyeshot" else &"hit", Vector3.INF, -3.0)
 	if victim == me:
+		Sfx.play(&"hurt")
 		hp = hp_after
 		armor = armor_after
 		for c: StringName in conditions:
@@ -1197,6 +1217,7 @@ func _ev_hit(victim: int, attacker: int, damage: int, hp_after: int, armor_after
 @rpc("authority", "call_remote", "reliable")
 func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringName) -> void:
 	var me := multiplayer.get_unique_id()
+	Sfx.play(&"death", Vector3.INF if victim == me else _seen_pos(victim))
 	var doll := _drop_body(victim, attacker, weapon_id)
 	if _remotes.has(victim):
 		_remotes[victim].alive = false
@@ -1291,6 +1312,8 @@ func _dev_knock_out(me_dies: bool, with: StringName) -> void:
 
 ## Where a player's feet are as this client sees them, or INF if it cannot tell.
 func _seen_pos(id: int) -> Vector3:
+	if id == multiplayer.get_unique_id():
+		Sfx.play(&"respawn")
 	if id == multiplayer.get_unique_id() and local_player != null:
 		return local_player.global_position
 	if _remotes.has(id):
@@ -1475,6 +1498,7 @@ func _ev_spray(id: int, spray: String, at: Vector3, normal: Vector3, facing: Vec
 	stats["sprays"] = int(stats.get("sprays", 0)) + 1
 	if Net.is_dedicated or DisplayServer.get_name() == "headless":
 		return
+	Sfx.play(&"spray", at)
 	var tex := Cosmetics.spray_texture(spray)
 	if tex == null:
 		return
@@ -1551,6 +1575,7 @@ func _loot_opened(item: String) -> void:
 		Prefs.owned.append(item)
 		Prefs.put(&"owned", Prefs.owned)
 	var kind := "HAT" if item.begins_with("hat:") else "SPRAY"
+	Sfx.play(&"loot")
 	hud.show_banner("%s %s: %s" % [Cosmetics.RARITY_NAMES[Cosmetics.item_rarity(item)], kind, Cosmetics.item_name(item)])
 	hud.show_notice("NEW %s UNLOCKED — WEAR IT FROM THE LOCKER IN THE MAIN MENU" % kind)
 	stats["loot"] = int(stats.get("loot", 0)) + 1
@@ -1570,6 +1595,10 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 	var node: Node3D = prop["node"]
 	_prop_ready[idx] = Time.get_ticks_msec() + int(float(PropServer.KINDS[prop["kind"]][1]) * 1000.0)
 	stats["props"] = int(stats.get("props", 0)) + 1
+	var noise: StringName = {&"smoke": &"hiss", &"dark": &"lights_out", &"drive": &"motor", &"roll": &"clunk", &"open": &"clunk",
+		&"cameras": &"exam_letter", &"show": &"ui_click", &"drop": &"alarm", &"crush": &"alarm", &"stab": &"alarm", &"busy": &""}.get(action, &"clunk" if action != &"at" else &"")
+	if noise != &"" and prop.has("xform"):
+		Sfx.play(noise, (prop["xform"] as Transform3D).origin + Vector3(0, 1.0, 0), 3.0)
 	match action:
 		&"at":
 			PropFx.place(prop, args[0])

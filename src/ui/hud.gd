@@ -444,6 +444,7 @@ func on_hit_confirmed(damage: int, lethal: bool, tag: StringName) -> void:
 
 
 func show_banner(text: String) -> void:
+	Sfx.play(&"banner", Vector3.INF, -4.0)
 	_banner.text = text
 	_banner_left = 1.8
 
@@ -497,6 +498,13 @@ func _process(delta: float) -> void:
 
 	var left := ceili(game.round_left)
 	_timer.text = "" if game.round_over else "%d:%02d" % [left / 60, left % 60]
+	if Net.teams_on() and not game.round_over:
+		var total := [0, 0]
+		for id: int in game.scores:
+			if Net.team_of(id) >= 0:
+				total[Net.team_of(id)] += int(game.scores[id].get("kills", 0))
+		var mine := Net.team_of(multiplayer.get_unique_id())
+		_timer.text += "\n%s%s %d  ·  %d %s%s" % ["▸" if mine == 0 else "", Net.TEAM_NAMES[0], total[0], total[1], Net.TEAM_NAMES[1], "◂" if mine == 1 else ""]
 	_timer.add_theme_color_override("font_color", C_BAD if left <= 30 else C_TEXT)
 	var show_board: bool = game.round_over or Input.is_action_pressed(&"scoreboard")
 	_board_box.visible = show_board
@@ -590,7 +598,8 @@ func _process(delta: float) -> void:
 	var ids := Net.players.keys()
 	ids.sort()
 	for id: int in ids:
-		names.append(str(Net.players[id]["name"]) + ("  (host)" if id == 1 else ""))
+		var side := ("  " + Net.TEAM_NAMES[Net.team_of(id)].left(1)) if Net.team_of(id) >= 0 else ""
+		names.append(str(Net.players[id]["name"]) + ("  (host)" if id == 1 else "") + side)
 	_roster.text = "%s\n%s" % [Net.server_name.to_upper(), "\n".join(names)]
 
 	var feed := PackedStringArray()

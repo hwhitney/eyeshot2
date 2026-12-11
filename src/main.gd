@@ -32,6 +32,8 @@ func _ready() -> void:
 		Net.local_name = _args["name"]
 	# Host settings from the command line: --bots=N --bot-tier=easy|medium|hard --round-seconds=N
 	Net.settings["bots"] = int(_args.get("bots", Net.settings["bots"]))
+	if _args.has("teams"):
+		Net.settings["mode"] = "teams"
 	Net.settings["bot_tier"] = str(_args.get("bot-tier", Net.settings["bot_tier"]))
 	Net.settings["round_seconds"] = float(_args.get("round-seconds", Net.settings["round_seconds"]))
 	if _args.has("playtest"):

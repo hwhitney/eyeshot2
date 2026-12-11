@@ -38,7 +38,7 @@ const Cosmetics := preload("res://src/cosmetics/cosmetics.gd")
 ## peer id -> { "name": String, "head": String }
 var players: Dictionary = {}
 ## Host choices for the match. Set before hosting (menu or command line).
-var settings := {"bots": 0, "bot_tier": "easy", "round_seconds": 600, "conjunctivitis": true, "scope_sway": true, "level": "greybox", "playtest_dir": ""}
+var settings := {"bots": 0, "bot_tier": "easy", "round_seconds": 600, "conjunctivitis": true, "scope_sway": true, "level": "greybox", "playtest_dir": "", "mode": "solo"}
 
 var _pending: Dictionary = {}   # server: peer id -> seconds waited for _hello
 var _refusal := ""              # client: reason received just before the drop
@@ -83,7 +83,7 @@ func host(p_port: int = DEFAULT_PORT, dedicated: bool = false) -> Error:
 		server_name = ("%s (dedicated)" % machine) if not machine.is_empty() else "Dedicated server"
 	else:
 		server_name = "%s's game" % clean_name(local_name)
-		players[1] = {"name": clean_name(local_name), "head": clean_head(local_head), "hat": Cosmetics.clean_hat(Prefs.hat)}
+		players[1] = {"name": clean_name(local_name), "head": clean_head(local_head), "hat": Cosmetics.clean_hat(Prefs.hat), "team": 0}
 		joined.emit()
 	roster_changed.emit()
 	return OK
@@ -109,13 +109,38 @@ func leave() -> void:
 
 ## Server only. Bots are roster entries with negative ids, so every peer shows
 ## them like any other player.
+# ---- teams ---------------------------------------------------------------
+const TEAM_NAMES: Array[String] = ["VIOLET", "AMBER"]
+const TEAM_COLORS: Array[Color] = [Color("5736d9"), Color("ff9a3a")]
+
+func teams_on() -> bool:
+	return str(settings.get("mode", "solo")) == "teams"
+
+
+## 0 or 1 in a team game, -1 otherwise. Everyone is given a side when they join,
+## whatever the mode, so switching mode between rounds needs no reshuffle.
+func team_of(id: int) -> int:
+	return int(players[id].get("team", 0)) if teams_on() and players.has(id) else -1
+
+
+func same_team(a: int, b: int) -> bool:
+	return a != b and team_of(a) >= 0 and team_of(a) == team_of(b)
+
+
+func _smaller_team() -> int:
+	var count := [0, 0]
+	for id: int in players:
+		count[int(players[id].get("team", 0)) % 2] += 1
+	return 0 if count[0] <= count[1] else 1
+
+
 func add_bot(bot_name: String) -> int:
 	var id := -1
 	while players.has(id):
 		id -= 1
 	# Robots dress up too: most of them wear something.
 	var hats: Array = Cosmetics.HATS.keys()
-	players[id] = {"name": bot_name, "bot": true, "head": HEADS.keys()[absi(id) % HEADS.size()],
+	players[id] = {"name": bot_name, "bot": true, "team": _smaller_team(), "head": HEADS.keys()[absi(id) % HEADS.size()],
 		"hat": hats[(absi(id) * 7 + bot_name.length()) % hats.size()] if absi(id) % 4 != 0 else ""}
 	_send_roster()
 	roster_changed.emit()
@@ -183,11 +208,11 @@ func _hello(info: Dictionary) -> void:
 		_refuse(id, "SERVER FULL\n%d of %d operators connected." % [players.size(), MAX_PLAYERS])
 		return
 
-	players[id] = {"name": clean_name(str(info.get("name", ""))), "head": clean_head(str(info.get("head", "a"))),
+	players[id] = {"name": clean_name(str(info.get("name", ""))), "team": _smaller_team(), "head": clean_head(str(info.get("head", "a"))),
 		"hat": Cosmetics.clean_hat(str(info.get("hat", "")))}
 	print("[net] %s joined as peer %d" % [players[id]["name"], id])
 	_welcome.rpc_id(id, {"players": players, "server_name": server_name, "version": BuildInfo.version,
-		"scope_sway": bool(settings.get("scope_sway", true)), "level": level_id()})
+		"scope_sway": bool(settings.get("scope_sway", true)), "level": level_id(), "mode": str(settings.get("mode", "solo"))})
 	_send_roster(id)
 	roster_changed.emit()
 
@@ -198,6 +223,7 @@ func _welcome(info: Dictionary) -> void:
 	server_name = str(info.get("server_name", ""))
 	settings["scope_sway"] = bool(info.get("scope_sway", true))     # the host decides
 	settings["level"] = str(info.get("level", "greybox"))
+	settings["mode"] = str(info.get("mode", "solo"))
 	_accepted = true
 	joined.emit()
 	roster_changed.emit()
