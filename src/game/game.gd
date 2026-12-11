@@ -40,6 +40,7 @@ const Clinic := preload("res://src/props/clinic.gd")
 const SEND_INTERVAL := 1.0 / 30.0
 const MAX_HP := 20
 const RESPAWN_MS := 3000
+const KILLCAM_AFTER_S := 1.25   ## the death camera stays on our body this long, then goes to the killer
 const FLAG_DILATED := 32
 const FLAG_SPIN := 64
 const FLAG_SCOPE := 128
@@ -1341,6 +1342,15 @@ func _start_death_cam(doll: Node3D, attacker: int) -> void:
 	vision.corrected = true          # the view from outside our eyes is not ours to blur
 
 
+## Who knocked us out: how much they had left, what they see through, how far away.
+@rpc("authority", "call_remote", "reliable")
+func _ev_killcard(their_hp: int, their_aid: StringName, metres: float) -> void:
+	if hud == null:
+		return
+	var sees := {&"glasses": "glasses", &"contacts": "contacts", &"lasik": "LASIK", &"prk": "PRK"}.get(their_aid, "no correction") as String
+	hud.show_killcard("%d HP left  ·  %s  ·  from %s" % [their_hp, sees, ("%.0f m" % metres) if metres >= 1.5 else "arm's length"])
+
+
 func _end_death_cam() -> void:
 	if _death_cam == null or not _death_cam.current:
 		return
@@ -1388,6 +1398,21 @@ func _update_death_cam(delta: float) -> void:
 	var want := eye + best * maxf(best_room, 0.1) * lerpf(0.3, 1.0, grow)
 	if best_room < 0.45:
 		want.y = eye.y + 2.2 * grow      # boxed in: look down from above instead
+	# Second half: the camera leaves the body and goes to whoever did it, standing
+	# off on our side of them, so we watch what they do next.
+	if _death_clock > KILLCAM_AFTER_S and killer != Vector3.INF and _death_killer != multiplayer.get_unique_id() \
+			and _remotes.has(_death_killer) and _remotes[_death_killer].alive:
+		var from_them := body - killer
+		from_them.y = 0.0
+		from_them = from_them.normalized() if from_them.length() > 0.3 else away
+		var head := killer + Vector3(0, 1.5, 0)
+		var off := from_them * 3.4 + Vector3(0, 0.9, 0)
+		var q2 := PhysicsRayQueryParameters3D.create(head, head + off)
+		q2.collision_mask = 1
+		var hit2 := space.intersect_ray(q2)
+		var room2 := 1.0 if hit2.is_empty() else maxf(0.15, head.distance_to(hit2["position"]) / off.length() - 0.1)
+		want = head + off * room2
+		look_to = head + Vector3(0, 0.75, 0)      # they sit low in the frame, clear of the text
 	var k := 1.0 - exp(-5.0 * delta)
 	_death_cam.global_position = _death_cam.global_position.lerp(want, k)
 	var aim := _death_cam.global_transform.looking_at(look_to, Vector3.UP)
@@ -1588,7 +1613,7 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 				hud.show_notice("WELDING ARM COMING DOWN")
 			elif hud != null and action == &"mist":
 				hud.show_notice("PAINT BOOTH SPRAYING")
-			elif hud != null and action == &"line" and _prop_ready.size() > 0 and Time.get_ticks_msec() > 4000:
+			elif hud != null and action == &"line":
 				hud.show_notice("THE LINE IS RUNNING %s" % ("FORWARDS" if float(args[0]) > 0.0 else "BACKWARDS"))
 			elif hud != null and action == &"lift" and float(args[1]) > 1.0:
 				hud.show_notice("FREIGHT LIFT GOING %s — KEEP CLEAR" % ("UP" if bool(args[0]) else "DOWN"))

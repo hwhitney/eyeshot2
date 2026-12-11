@@ -1030,6 +1030,10 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 		if attacker != 0 and attacker != victim:
 			score(attacker)["kills"] += 1
 		game.broadcast(&"_ev_death", [victim, attacker, weapon_id, tag])
+		if attacker != 0 and attacker != victim and last.has(attacker) and last.has(victim):
+			# For the fallen player's eyes only: what they were up against.
+			var a := state(attacker)
+			game.send_to(victim, &"_ev_killcard", [int(a["hp"]), a["aid"], last[attacker]["pos"].distance_to(last[victim]["pos"])])
 		game.broadcast(&"_ev_scores", [scores])
 
 

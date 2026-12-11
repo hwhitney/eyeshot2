@@ -81,6 +81,7 @@ var _death: Label
 var _death_by := ""
 var _death_with := ""
 var _death_tag := ""
+var _death_card := ""
 var _death_left := 0.0
 var _pause: Control
 
@@ -475,7 +476,13 @@ func show_death(killer: String, weapon_name: String, tag: StringName, seconds: f
 	_death_with = weapon_name
 	_death_tag = {&"eyeshot": "EYE-SHOT", &"backstab": "FROM BEHIND"}.get(tag, "")
 	_death_left = seconds
+	_death_card = ""
 	_death_box.visible = true
+
+
+## A line under the knock-out text about whoever did it.
+func show_killcard(line: String) -> void:
+	_death_card = line
 
 
 func hide_death() -> void:
@@ -575,7 +582,7 @@ func _process(delta: float) -> void:
 		_death_left = maxf(0.0, _death_left - delta)
 		var how := _death_with + ("  ·  " + _death_tag if _death_tag != "" else "")
 		if _death_by != "":
-			_death.text = "KNOCKED OUT BY %s\n%s\nback in %d" % [_death_by.to_upper(), how, ceili(_death_left)]
+			_death.text = "KNOCKED OUT BY %s\n%s\n%sback in %d" % [_death_by.to_upper(), how, (_death_card + "\n") if _death_card != "" else "", ceili(_death_left)]
 		else:
 			_death.text = "KNOCKED OUT\n%s\nback in %d" % [how, ceili(_death_left)]
 
