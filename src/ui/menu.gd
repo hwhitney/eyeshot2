@@ -612,7 +612,7 @@ func _page_settings() -> Control:
 ## Every gun, what its second trick is, and the real condition it gives you.
 func _page_guide() -> Control:
 	var box := _panel()
-	box.custom_minimum_size = Vector2(580, 0)
+	box.custom_minimum_size = Vector2(640, 0)
 	var col: VBoxContainer = box.get_child(0)
 	col.add_child(_dim_label("THE GUNS AND WHAT THEY DO TO AN EYE"))
 	var scroll := ScrollContainer.new()
