@@ -48,12 +48,80 @@ func setup(p_game: Node3D, p_server: RefCounted, count: int, tier_name: String, 
 		names.erase(fixed_names[i])
 		names.insert(i, fixed_names[i])
 	for i in mini(count, names.size()):
-		var id := Net.add_bot(names[i])
-		var spawn: Transform3D = game.pick_spawn()
-		bots.append({"id": id, "pos": spawn.origin, "yaw": spawn.basis.get_euler().y, "pitch": 0.0,
-			"path": PackedVector3Array(), "path_i": 0, "repath_at": 0.0, "goal": "",
-			"target": 0, "seen_for": 0.0, "look_at": 0.0, "was_alive": true, "strafe": 1.0, "strafe_flip": 0.0})
-		server.accept_state(id, spawn.origin, bots[-1]["yaw"], 0.0, 0, true)
+		_add(names[i])
+
+
+func _add(bot_name: String) -> Dictionary:
+	var id := Net.add_bot(bot_name)
+	var spawn: Transform3D = game.pick_spawn()
+	bots.append({"id": id, "pos": spawn.origin, "yaw": spawn.basis.get_euler().y, "pitch": 0.0,
+		"path": PackedVector3Array(), "path_i": 0, "repath_at": 0.0, "goal": "",
+		"target": 0, "seen_for": 0.0, "look_at": 0.0, "was_alive": true, "strafe": 1.0, "strafe_flip": 0.0, "sub_for": ""})
+	server.accept_state(id, spawn.origin, bots[-1]["yaw"], 0.0, 0, true)
+	return bots[-1]
+
+
+## A robot takes the place of someone who left, on their side, so the sides stay as they were.
+func add_sub(team: int, who: String) -> void:
+	if Net.players.size() >= Net.MAX_PLAYERS:
+		return
+	var taken := {}
+	for id: int in Net.players:
+		taken[str(Net.players[id]["name"])] = true
+	var names := NAMES.duplicate()
+	names.shuffle()
+	for bot_name: String in names:
+		if not taken.has(bot_name):
+			var b := _add(bot_name)
+			b["sub_for"] = who
+			Net.set_team(b["id"], team)
+			# It arrives where that side comes back in, not wherever the roster put it first.
+			server.respawn_now(b["id"])
+			b["pos"] = server.last[b["id"]]["pos"]
+			print("[bots] %s stands in for %s on side %d" % [bot_name, who, team])
+			return
+
+
+## Somebody has come in: a stand-in steps out for them. Theirs if they are coming back,
+## otherwise any. Returns the side that was given up, or -1 when there was no stand-in.
+func take_sub(who: String) -> int:
+	var pick := -1
+	for i in bots.size():
+		if str(bots[i]["sub_for"]) == who:
+			pick = i
+			break
+		if str(bots[i]["sub_for"]) != "" and pick < 0:
+			pick = i
+	if pick < 0:
+		return -1
+	var id: int = bots[pick]["id"]
+	var team := Net.team_of(id)
+	print("[bots] %s steps out for %s" % [Net.players[id]["name"], who])
+	bots.remove_at(pick)
+	Net.remove_bot(id)
+	return team
+
+
+## Before a round: robots change sides until the two are within one of each other.
+func even_sides() -> void:
+	if not Net.teams_on() or Net.outbreak():
+		return
+	for _i in bots.size():
+		var count := [0, 0]
+		for id: int in Net.players:
+			count[clampi(Net.team_of(id), 0, 1)] += 1
+		if absi(count[0] - count[1]) <= 1:
+			break
+		var big := 0 if count[0] > count[1] else 1
+		var moved := false
+		for b: Dictionary in bots:
+			if Net.team_of(b["id"]) == big:
+				Net.set_team(b["id"], 1 - big, false)
+				moved = true
+				break
+		if not moved:
+			break
+	Net.push_roster()
 
 
 ## Bakes a walkable mesh from the level's geometry, once, when the match starts.

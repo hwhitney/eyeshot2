@@ -132,6 +132,33 @@ func _init() -> void:
 		fails += _case(obj_mode[1], exe, base + ["--solo", "--port=%d" % obj_port, "--mode=%s" % obj_mode[0], "--bots=6", "--bot-tier=medium", "--level=warehouse", "--probe=objective"])
 		obj_port += 1
 	fails += _case("THE DELIVERY: robots take the kiosk from packing bench to optician", exe, base + ["--solo", "--port=%d" % (PORT + 46), "--mode=payload", "--bots=5", "--bot-tier=medium", "--level=delivery", "--probe=delivery", "--walkover", "--probe-seconds=300"])
+	# The lobby, and people coming and going.
+	var play := ["--mode=payload", "--level=delivery", "--bots=4"]
+	fails += _case("the lobby: nobody plays until the host starts; robots even the sides", exe, base + ["--solo", "--port=%d" % (PORT + 50), "--lobby", "--probe=lobby"] + play)
+	var lobby_host := OS.create_process(exe, base + ["--solo", "--port=%d" % (PORT + 51), "--lobby", "--lobby-start=9"] + play)
+	OS.delay_msec(4000)
+	fails += _case("a joiner sees the lobby, changes sides, and starts the round on that side", exe, base + ["--join=127.0.0.1:%d" % (PORT + 51), "--expect=lobby", "--name=Joiner"])
+	OS.kill(lobby_host)
+	OS.create_process(exe, base + ["--solo", "--port=%d" % (PORT + 52), "--die-after=14"] + play)
+	OS.delay_msec(4000)
+	fails += _case("when the host vanishes a joined player is told and goes back to the menu", exe, base + ["--join=127.0.0.1:%d" % (PORT + 52), "--expect=hostgone", "--name=Stayer"])
+	var subs_host := OS.create_process(exe, base + ["--solo", "--port=%d" % (PORT + 53), "--probe=subs"] + play)
+	OS.delay_msec(4000)
+	var leaver := OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 53), "--expect=stay", "--stay-seconds=30", "--name=Leaver"])
+	OS.delay_msec(6000)
+	OS.kill(leaver)
+	OS.delay_msec(5000)
+	leaver = OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 53), "--expect=stay", "--stay-seconds=30", "--name=Leaver"])
+	var waited := 0
+	while OS.is_process_running(subs_host) and waited < 20000:
+		OS.delay_msec(250)
+		waited += 250
+	var subs_ok := not OS.is_process_running(subs_host) and OS.get_process_exit_code(subs_host) == 0
+	OS.kill(leaver)
+	if OS.is_process_running(subs_host):
+		OS.kill(subs_host)
+	print("%s  a robot stands in for someone who leaves, on their side, and steps out when they come back" % ("PASS" if subs_ok else "FAIL"))
+	fails += 0 if subs_ok else 1
 	# The Nystagmatic's bank shot: aimed at the floor half way to a robot standing 8 m off, the round skips up into it.
 	dummy = OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 10), "--expect=stay", "--name=Dummy", "--at=6,0.1,2,0,0"])
 	fails += _case("a bank shot skips off the floor into a robot", exe, base + ["--solo", "--port=%d" % (PORT + 10), "--probe=bank", "--hold=nystag", "--auto-alt", "--at=6,0.1,-6,180,-24.6"])

@@ -102,6 +102,7 @@ func _on_host_pressed() -> void:
 	Net.settings["mode"] = MENU_MODES[clampi(_mode.selected, 0, MENU_MODES.size() - 1)]
 	if Net.settings["mode"] == "payload" and Net.LEVELS.has("delivery"):
 		Net.settings["level"] = "delivery"          # the kiosk run has its own level
+	Net.settings["lobby"] = true                # team games open on the pick-sides screen
 	Net.settings["twist"] = Net.TWISTS.keys()[_twist.selected]
 	Net.settings["rotate"] = _rotate.selected == 1
 	Net.settings["bot_tier"] = ["easy", "medium", "hard"][_tier.selected]

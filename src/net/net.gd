@@ -234,6 +234,13 @@ func add_bot(bot_name: String) -> int:
 	return id
 
 
+func remove_bot(id: int) -> void:
+	if id < 0 and players.has(id):
+		players.erase(id)
+		_send_roster()
+		roster_changed.emit()
+
+
 func is_host() -> bool:
 	return mode == Mode.SERVER
 

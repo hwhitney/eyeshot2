@@ -55,6 +55,12 @@ const C_BAD := Color("ff5e5e")
 var game: Node
 
 var _route_map: RouteMap
+var _lobby: PanelContainer
+var _lobby_title: Label
+var _lobby_cols: Array[Dictionary] = []
+var _lobby_start: Button
+var _lobby_note: Label
+var _lobby_key := ""
 var _overlay: Overlay
 var _scope: ColorRect
 var _health: Label
@@ -440,6 +446,8 @@ func _ready() -> void:
 	_timer.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	root.add_child(_timer)
 
+	_build_lobby(root)
+
 	# Scoreboard (hold Tab) and round results share one panel
 	_board_box = _panel()
 	_board_box.set_anchors_preset(Control.PRESET_CENTER)
@@ -635,7 +643,10 @@ func _process(delta: float) -> void:
 		if line != "":
 			_timer.text = "%d:%02d\n%s" % [left / 60, left % 60, line]
 	_timer.add_theme_color_override("font_color", C_BAD if left <= 30 else C_TEXT)
-	var show_board: bool = game.round_over or Input.is_action_pressed(&"scoreboard")
+	_lobby.visible = game.in_lobby and not game.paused
+	if _lobby.visible and _lobby_key != _lobby_state():
+		_fill_lobby()
+	var show_board: bool = (game.round_over and not game.in_lobby) or Input.is_action_pressed(&"scoreboard")
 	_board_box.visible = show_board
 	if show_board:
 		# With the camera on the winner the board stands to the left, out of their way.
@@ -755,6 +766,107 @@ func _process(delta: float) -> void:
 		feed.append(line[0])
 	_feed_lines = _feed_lines.filter(func(l: Array) -> bool: return l[1] > 0.0)
 	_feed.text = "\n".join(feed)
+
+
+# ---- the lobby ---------------------------------------------------------------------
+
+func _build_lobby(root: Control) -> void:
+	_lobby = _panel()
+	_lobby.set_anchors_preset(Control.PRESET_CENTER)
+	_lobby.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_lobby.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_lobby.custom_minimum_size = Vector2(760, 0)
+	_lobby.visible = false
+	root.add_child(_lobby)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+	_lobby.add_child(col)
+	col.add_child(_label("PICK SIDES", C_CYAN, 13))
+	_lobby_title = _label("", C_TEXT, 26)
+	col.add_child(_lobby_title)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 18)
+	col.add_child(row)
+	for side in 2:
+		var box := VBoxContainer.new()
+		box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		box.add_theme_constant_override("separation", 6)
+		row.add_child(box)
+		var head := _label("", Net.TEAM_COLORS[side].lightened(0.35), 22)
+		box.add_child(head)
+		var role := _label("", C_DIM, 14)
+		role.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		role.custom_minimum_size = Vector2(340, 0)
+		box.add_child(role)
+		var list := VBoxContainer.new()
+		list.custom_minimum_size = Vector2(0, 200)
+		box.add_child(list)
+		var join := _button("JOIN %s" % Net.TEAM_NAMES[side], func() -> void: game.lobby_side(multiplayer.get_unique_id(), side))
+		box.add_child(join)
+		_lobby_cols.append({"head": head, "role": role, "list": list, "join": join})
+	_lobby_start = _button("START THE ROUND", func() -> void: game.lobby_start())
+	_lobby_start.custom_minimum_size = Vector2(0, 52)
+	col.add_child(_lobby_start)
+	_lobby_note = _label("", C_DIM, 14)
+	_lobby_note.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_lobby_note)
+
+
+## Everything the lobby shows, as one string: it is redrawn only when this changes.
+func _lobby_state() -> String:
+	var key := str(Net.settings.get("mode", "")) + "|"
+	var ids: Array = Net.players.keys()
+	ids.sort()
+	for id: int in ids:
+		key += "%d:%s:%d," % [id, Net.players[id]["name"], Net.team_of(id)]
+	return key
+
+
+func _fill_lobby() -> void:
+	_lobby_key = _lobby_state()
+	var me := multiplayer.get_unique_id()
+	var host := multiplayer.is_server()
+	var payload := str(Net.settings.get("mode", "")) == "payload"
+	_lobby_title.text = "KIOSK RUN  ·  THE DELIVERY" if payload else "TEAMS"
+	var roles := ["delivers the kiosk: pallet jack, truck, shop, unpack, test" if payload else "", "stops the delivery until the clock runs out" if payload else ""]
+	for side in 2:
+		var c: Dictionary = _lobby_cols[side]
+		var count := 0
+		for child in c["list"].get_children():
+			child.queue_free()
+		var ids: Array = Net.players.keys()
+		ids.sort_custom(func(a: int, b: int) -> bool:
+			if (a > 0) != (b > 0):
+				return a > 0                 # people first, then robots
+			return a < b if a > 0 else a > b)
+		for id: int in ids:
+			if Net.team_of(id) != side:
+				continue
+			count += 1
+			var robot := id < 0
+			var text := "%s%s%s" % [Net.players[id]["name"], "  (robot)" if robot else "", "  (you)" if id == me else ("  (host)" if id == 1 else "")]
+			if host and id != me:
+				# The host moves anyone with a click.
+				var b := Button.new()
+				b.text = text + ("   >" if side == 0 else "")
+				if side == 1:
+					b.text = "<   " + text
+				b.flat = true
+				b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+				b.add_theme_color_override("font_color", C_DIM if robot else C_TEXT)
+				b.add_theme_color_override("font_hover_color", Color.WHITE)
+				b.add_theme_font_size_override("font_size", 17)
+				b.pressed.connect(func() -> void: game.lobby_side(id, 1 - side))
+				c["list"].add_child(b)
+			else:
+				c["list"].add_child(_label(text, Color.WHITE if id == me else (C_DIM if robot else C_TEXT), 17))
+		c["head"].text = "%s  ·  %d" % [Net.TEAM_NAMES[side], count]
+		c["role"].text = roles[side]
+		c["role"].visible = payload
+		c["join"].disabled = Net.team_of(me) == side
+		c["join"].text = ("YOU ARE %s" if Net.team_of(me) == side else "JOIN %s") % Net.TEAM_NAMES[side]
+	_lobby_start.visible = host
+	_lobby_note.text = "Click a name to move it across. Robots even the sides out when you start." if host else "Waiting for the host to start the round."
 
 
 func _board_text() -> String:

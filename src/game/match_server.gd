@@ -91,6 +91,8 @@ const RESULTS_MS := 12000
 var round_seconds := 600.0
 var round_active := true
 var round_ends_msec := 0
+var lobby := false               ## nobody plays yet: sides are being picked
+var _closing := false
 var _next_round_msec := 0
 ## peer id -> { name, kills, deaths, eyeshots, exams, soaked }
 var scores: Dictionary = {}
@@ -110,6 +112,10 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 	pink_after_damage = int(args.get("pink-damage", pink_after_damage))
 	round_seconds = float(Net.settings["round_seconds"])
 	round_ends_msec = Time.get_ticks_msec() + int(round_seconds * 1000.0)
+	if _wants_lobby():
+		lobby = true
+		round_active = false
+		_next_round_msec = 0x7fffffffffff
 	props.setup(self, game, game.level.props())
 	if Net.outbreak():
 		_outbreak_reset()
@@ -161,6 +167,9 @@ func score(id: int) -> Dictionary:
 
 
 func forget(id: int) -> void:
+	# Someone walked out of a team game: a robot stands in for them, on their side.
+	if id > 0 and scores.has(id) and game.bots != null and Net.teams_on() and not Net.outbreak() and not _closing:
+		game.bots.add_sub(int(scores[id]["team"]), str(scores[id]["name"]))
 	last.erase(id)
 	players.erase(id)
 	_synced.erase(id)
@@ -187,8 +196,47 @@ func _tick_round(now: int) -> void:
 		if _rotates():
 			_next_round_msec = now + 60000                 # once: this match is over
 			Net.change_level.call_deferred(Net.next_level())   # deferred: we are inside the old match's own tick
+		elif _wants_lobby():
+			_open_lobby()
 		else:
 			_start_round(now)
+
+
+# ---- the lobby: sides are picked, then the host starts the round -----------------
+
+func _wants_lobby() -> bool:
+	return bool(Net.settings.get("lobby", false)) and Net.teams_on() and not Net.outbreak() and not Net.is_dedicated
+
+
+func _open_lobby() -> void:
+	lobby = true
+	round_active = false
+	_next_round_msec = 0x7fffffffffff
+	game.broadcast(&"_ev_round", [2, 0.0, {}])
+	print("[round] lobby open")
+	_tap("round", {"what": "lobby"})
+
+
+func request_side(id: int, who: int, side: int) -> void:
+	if not lobby or not Net.players.has(who) or not Net.players.has(id) or side < 0 or side > 1:
+		return
+	if who != id and id != 1:
+		return                     # only the host moves other people (and robots)
+	Net.set_team(who, side)
+
+
+func request_start(id: int) -> void:
+	if not lobby or id != 1:
+		return
+	lobby = false
+	if game.bots != null:
+		game.bots.even_sides()
+	_start_round(Time.get_ticks_msec())
+
+
+## Put back in at once, where its side comes in (a stand-in arriving in the middle of a round).
+func respawn_now(id: int) -> void:
+	_respawn(id, state(id), Time.get_ticks_msec())
 
 
 func _start_round(now: int) -> void:
@@ -210,6 +258,7 @@ func _start_round(now: int) -> void:
 		elif int(_homes[i]["respawn_at"]) > 0:
 			_homes[i]["respawn_at"] = now          # everything is back on its mark
 	game.broadcast(&"_ev_round", [0, round_seconds, {}])
+	print("[round] started")
 	_tap("round", {"what": "started", "seconds": round_seconds})
 	for id: int in Net.players:
 		var s := state(id)
@@ -462,12 +511,22 @@ func _sync_new_peers() -> void:
 		if _synced.has(id):
 			continue
 		_synced[id] = true
+		if id > 1 and game.bots != null and Net.teams_on() and not Net.outbreak():
+			# A stand-in steps out for whoever comes in (their own, if they are coming back), and they take its side.
+			var side: int = game.bots.take_sub(str(Net.players[id]["name"]))
+			if side >= 0:
+				Net.set_team(id, side)
 		score(id)
 		game.broadcast(&"_ev_scores", [scores])
 		game.send_to(id, &"_ev_rx", state(id)["rx"])
 		if id < 0 or id == game.multiplayer.get_unique_id():
+			if id > 0 and lobby:
+				game.send_to(id, &"_ev_round", [2, 0.0, {}])     # the match opened on the lobby before the host's screen existed
 			continue   # bots need nothing; the host saw every event as it happened
-		game.send_to(id, &"_ev_round", [0, maxf(0.0, (round_ends_msec - Time.get_ticks_msec()) / 1000.0), {}])
+		if lobby:
+			game.send_to(id, &"_ev_round", [2, 0.0, {}])
+		else:
+			game.send_to(id, &"_ev_round", [0, maxf(0.0, (round_ends_msec - Time.get_ticks_msec()) / 1000.0), {}])
 		for pid: int in pickups:
 			game.send_to(id, &"_ev_pickup_add", [pid, pickups[pid]["kind"], pickups[pid]["pos"], pickups[pid]["power"]])
 		for other: int in players:

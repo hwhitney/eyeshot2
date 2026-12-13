@@ -316,14 +316,14 @@ const JACK_SPEED := 2.7          ## metres a second, pulled by one robot
 const JACK_TRAIL := 1.4          ## the jack follows this far behind whoever has the handle
 const JACK_GRAB := 2.4           ## how near the handle to take it
 const JACK_LOSE := 3.8           ## wander this far and the handle is let go
-const JACK_BLOCK := 4.0          ## an amber robot this near and the brake is on
+const JACK_BLOCK := 3.5          ## an amber robot this near and the brake is on
 const TRUCK_SPEED := 3.4
 const TRUCK_ESCORT := 9.0        ## violet must be this near the truck for it to roll
 const TRUCK_BLOCK := 7.0
 const LIFT_S := 7.0              ## the tail lift going up, or coming down
 const UNPACK_S := 9.0
 const UNPACK_REACH := 2.8
-const STAGE_BONUS_S := 60.0      ## time put back on the clock each time a stage is finished
+const STAGE_BONUS_S := 75.0      ## time put back on the clock each time a stage is finished
 
 var stage := HAUL_1
 var _routes: Array = []                  # [haul 1, drive, haul 2]

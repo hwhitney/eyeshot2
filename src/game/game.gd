@@ -67,6 +67,7 @@ var bots: RefCounted
 ## Match flow as told by the server.
 var round_left := 600.0
 var round_over := false
+var in_lobby := false                ## sides are being picked; the host starts the round
 var scores: Dictionary = {}         # peer id -> { name, kills, deaths, eyeshots, exams, soaked }
 var results: Dictionary = {}        # { scores, awards } once a round has ended
 
@@ -205,7 +206,7 @@ func _ready() -> void:
 	if multiplayer.is_server():
 		server = MatchServer.new()
 		server.setup(self, Args.parse())
-		if int(Net.settings["bots"]) > 0 or str(Net.settings.get("mode", "")) == "payload":      # the kiosk's road needs the robots' map
+		if int(Net.settings["bots"]) > 0 or Net.teams_on():       # a team game may need stand-ins, and      # the kiosk's road needs the robots' map
 			bots = Bots.new()
 			var steered := PackedStringArray(PLAYTEST_ROBOTS) if str(Net.settings.get("playtest_dir", "")) != "" else PackedStringArray()
 			bots.setup(self, server, int(Net.settings["bots"]), str(Net.settings["bot_tier"]), steered)
@@ -794,6 +795,25 @@ func _exam_key(letter: String) -> void:
 		server.exam_key(multiplayer.get_remote_sender_id(), letter)
 
 
+## The lobby: put `who` on `side` (yourself; the host may move anyone), and the host's start.
+func lobby_side(who: int, side: int) -> void:
+	if server != null:
+		server.request_side(multiplayer.get_unique_id(), who, side)
+	else:
+		_lobby_side_request.rpc_id(1, who, side)
+
+
+func lobby_start() -> void:
+	if server != null:
+		server.request_start(multiplayer.get_unique_id())
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _lobby_side_request(who: int, side: int) -> void:
+	if server != null:
+		server.request_side(multiplayer.get_remote_sender_id(), who, side)
+
+
 ## E on the objective (the pallet jack's handle, the delivered crate).
 @rpc("any_peer", "call_remote", "reliable")
 func _obj_use_request() -> void:
@@ -1046,8 +1066,16 @@ func _ev_lens(power: float, exact: bool) -> void:
 @rpc("authority", "call_remote", "reliable")
 func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
 	round_left = seconds
-	round_over = phase == 1
+	round_over = phase != 0
+	in_lobby = phase == 2
 	watching_winner = false
+	if DisplayServer.get_name() != "headless" and not paused:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if in_lobby else Input.MOUSE_MODE_CAPTURED
+	if phase == 2:
+		results = {}
+		if _death_cam != null and _death_cam.current:
+			_end_death_cam()
+		return
 	if phase == 0:
 		_streaks.clear()
 		_first_called = false

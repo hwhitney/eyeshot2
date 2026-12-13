@@ -41,6 +41,7 @@ func _ready() -> void:
 		Net.settings["mode"] = "teams"
 	if _args.get("mode", "") in ["solo", "teams", "outbreak", "ctf", "hill", "payload", "stations", "specs"]:
 		Net.settings["mode"] = str(_args["mode"])
+	Net.settings["lobby"] = _args.has("lobby")
 	Net.settings["bot_tier"] = str(_args.get("bot-tier", Net.settings["bot_tier"]))
 	Net.settings["round_seconds"] = float(_args.get("round-seconds", Net.settings["round_seconds"]))
 	if _args.has("playtest"):
@@ -145,7 +146,7 @@ func _run_join_test() -> void:
 	var target := Net.split_address(_args["join"])
 	Net.joined.connect(func() -> void:
 		print("AUTOTEST joined, roster=%d" % Net.players.size())
-		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink", "friendly", "rotate", "outbreak"]:   # "stay": just play (screenshots)
+		if _expect in ["sync", "cheat", "stay", "melee", "backstab", "glasses", "hypoxia", "gun", "puff", "gatling", "rocket", "rifle", "overdose", "airblast", "bolts", "eyeshot", "exam-pass", "exam-fail", "prk", "pink", "friendly", "rotate", "outbreak", "lobby", "hostgone"]:   # "stay": just play (screenshots)
 			_start_game()   # then _process watches for the outcome
 		else:
 			_finish(_expect == "accept"))
@@ -154,13 +155,14 @@ func _run_join_test() -> void:
 		_finish(_expect == "refuse"))
 	Net.left.connect(func(reason: String) -> void:
 		print("AUTOTEST left: %s" % reason.replace("\n", " | "))
-		_finish(false))
+		# The host going away must end in the menu with a reason, not a hang: that is the pass.
+		_finish(_expect == "hostgone" and reason.begins_with("DISCONNECTED")))
 	var err := Net.join(target[0], target[1])
 	if err != OK:
 		print("AUTOTEST join error %s" % error_string(err))
 		_finish(false)
 		return
-	get_tree().create_timer(60.0 if _expect in ["rotate", "outbreak"] else 10.0).timeout.connect(func() -> void:
+	get_tree().create_timer(60.0 if _expect in ["rotate", "outbreak", "lobby", "hostgone"] else (float(_args.get("stay-seconds", "10")) if _expect == "stay" else 10.0)).timeout.connect(func() -> void:
 		print("AUTOTEST timeout")
 		_finish(false))
 
@@ -242,6 +244,86 @@ func _process(_delta: float) -> void:
 			print("AUTOTEST %s after %d s: score %s, state %s" % [obj.mode, (Time.get_ticks_msec() - _probe_msec) / 1000, obj.score, obj.st])
 			_args.erase("probe")
 			_finish(moved)
+	if _args.has("die-after") and Time.get_ticks_msec() > int(float(_args["die-after"]) * 1000.0):
+		OS.kill(OS.get_process_id())        # a host that vanishes without a word, as when its machine goes off
+	if _game != null and _args.has("lobby-start") and _game.server != null and _game.server.lobby:
+		# A host with nobody at the keyboard: the round is started after this many seconds in the lobby.
+		if _lobby_msec == 0:
+			_lobby_msec = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - _lobby_msec > int(float(_args["lobby-start"]) * 1000.0):
+			_lobby_msec = 0
+			_game.lobby_start()
+	if _game != null and _expect == "lobby":
+		# Joined a game that is picking sides: we must see the lobby, change sides in it, and then be in the round on that side.
+		var me := multiplayer.get_unique_id()
+		if _game.in_lobby and _lobby_msec == 0:
+			_lobby_msec = Time.get_ticks_msec()
+			_lobby_side = 1 - Net.team_of(me)
+			_game.lobby_side(me, _lobby_side)
+			print("AUTOTEST in the lobby on side %d, asking for side %d" % [1 - _lobby_side, _lobby_side])
+		elif _lobby_msec > 0 and not _game.in_lobby and not _game.round_over and _game.alive:
+			print("AUTOTEST the round began; we are on side %d (asked for %d)" % [Net.team_of(me), _lobby_side])
+			_expect = ""
+			_finish(Net.team_of(me) == _lobby_side)
+	if _game != null and _args.get("probe", "") == "lobby" and _game.server != null:
+		# The host's side of the lobby: nobody plays until start; the host moves itself and a robot; start evens the sides.
+		var srv: RefCounted = _game.server
+		if _probe_msec == 0:
+			_probe_msec = Time.get_ticks_msec()
+		elif Time.get_ticks_msec() - _probe_msec > 3000 and srv.lobby:
+			var was_active: bool = srv.round_active
+			_game.lobby_side(1, 1)
+			for id: int in Net.players:
+				if id < 0:
+					_game.lobby_side(id, 1)        # every robot to amber: start must even this out
+			var lopsided := [0, 0]
+			for id: int in Net.players:
+				lopsided[Net.team_of(id)] += 1
+			_game.lobby_start()
+			var sides := [0, 0]
+			for id: int in Net.players:
+				sides[Net.team_of(id)] += 1
+			print("AUTOTEST lobby: playing before start %s; sides before start %s, after %s; host on side %d; round running %s" % [was_active, lopsided, sides, Net.team_of(1), srv.round_active])
+			_args.erase("probe")
+			_finish(not was_active and lopsided[0] == 0 and absi(sides[0] - sides[1]) <= 1 and Net.team_of(1) == 1 and srv.round_active)
+		elif Time.get_ticks_msec() - _probe_msec > 9000:
+			print("AUTOTEST lobby: the game never opened on the lobby")
+			_args.erase("probe")
+			_finish(false)
+	if _game != null and _args.get("probe", "") == "subs" and _game.server != null:
+		# Someone joins, leaves, and comes back: a robot must stand in on their side while they are gone, and step out when they return.
+		var humans := {}
+		var robots := 0
+		for id: int in Net.players:
+			if id > 1:
+				humans[str(Net.players[id]["name"])] = Net.team_of(id)
+			elif id < 0:
+				robots += 1
+		match _subs_step:
+			0:
+				if humans.size() == 1:
+					_subs_name = humans.keys()[0]
+					_subs_side = humans[_subs_name]
+					_subs_robots = robots
+					_subs_step = 1
+					print("SUBS %s joined on side %d; %d robots" % [_subs_name, _subs_side, robots])
+			1:
+				if humans.is_empty():
+					var stand_in := ""
+					for b: Dictionary in _game.bots.bots:
+						if str(b["sub_for"]) == _subs_name and Net.team_of(b["id"]) == _subs_side:
+							stand_in = str(Net.players[b["id"]]["name"])
+					print("SUBS %s left; stand-in '%s'; %d robots" % [_subs_name, stand_in, robots])
+					if stand_in == "" or robots != _subs_robots + 1:
+						_args.erase("probe")
+						_finish(false)
+					_subs_step = 2
+			2:
+				if humans.size() == 1 and _game.server._synced.has(Net.players.keys().filter(func(i: int) -> bool: return i > 1)[0]):
+					var back_side: int = Net.team_of(Net.players.keys().filter(func(i: int) -> bool: return i > 1)[0])
+					print("AUTOTEST subs: %s came back on side %d (was %d); %d robots (was %d)" % [_subs_name, back_side, _subs_side, robots, _subs_robots])
+					_args.erase("probe")
+					_finish(back_side == _subs_side and robots == _subs_robots)
 	if _game != null and _args.get("probe", "") == "delivery" and _game.server != null and _game.server.objectives != null:
 		# The whole delivery with robots only. With --walkover every robot is violet, so nothing
 		# but the road itself can stop the kiosk: it must end up installed.
@@ -256,6 +338,18 @@ func _process(_delta: float) -> void:
 		if int(obj.stage) != _objlog_next:
 			_objlog_next = int(obj.stage)
 			print("DELIVERY t=%d stage %d %s, crate at %s, %d%%" % [(now - _probe_msec) / 1000, obj.stage, obj.STAGE_NAMES[obj.stage], obj.cart_pos(), int(obj.score[0])])
+		if now >= _delivery_log:
+			_delivery_log = now + 20000
+			var kills := [0, 0]
+			var deaths := [0, 0]
+			for id: int in _game.server.scores:
+				kills[maxi(Net.team_of(id), 0)] += int(_game.server.scores[id]["kills"])
+				deaths[maxi(Net.team_of(id), 0)] += int(_game.server.scores[id]["deaths"])
+			var near := [0, 0]
+			for id: int in Net.players:
+				if _game.server.last.has(id) and _game.server.state(id)["alive"] and (_game.server.last[id]["pos"] as Vector3).distance_to(obj.cart_pos()) < 8.0:
+					near[maxi(Net.team_of(id), 0)] += 1
+			print("DLOG t=%d stage %d m=%.1f hauler %d block %d near %s kills %s deaths %s left %d" % [(now - _probe_msec) / 1000, obj.stage, obj._m, obj._hauler, obj._count_near(obj.cart_pos(), obj.JACK_BLOCK, 1), near, kills, deaths, (_game.server.round_ends_msec - now) / 1000])
 		if _args.has("walkover") and obj.stage == obj.TEST:
 			obj._advance(obj.DONE)         # the vision test needs a person at the keyboard
 		if obj.over or not _game.server.round_active or now - _probe_msec > int(_args.get("probe-seconds", "420")) * 1000:
@@ -411,6 +505,13 @@ func _run_discover_test() -> void:
 var _friendly_from := 0
 var _levels_seen := 0
 var _objlog_next := 0
+var _lobby_msec := 0
+var _delivery_log := 0
+var _lobby_side := -1
+var _subs_step := 0
+var _subs_name := ""
+var _subs_side := -1
+var _subs_robots := 0
 var _probe_msec := 0
 var _probe_from := Vector3.ZERO
 var _perf_worst := 0.0
