@@ -356,9 +356,9 @@ func _build_light() -> void:
 	env.ssao_intensity = 1.4
 	env.ssil_enabled = true
 	env.glow_enabled = true
-	env.glow_intensity = 0.5
-	env.glow_bloom = 0.03
-	env.glow_hdr_threshold = 1.3
+	env.glow_intensity = 0.35
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.85
 	env.fog_enabled = true                             # a light freezing haze: the far trees go pale
 	env.fog_light_color = Color("dfe8f3")
 	env.fog_density = 0.0055

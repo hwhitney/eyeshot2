@@ -889,7 +889,7 @@ func _build_stage() -> void:
 	# A warm key on the robot so it stands out of the hall.
 	var key := SpotLight3D.new()
 	key.light_color = Color("fff0dc")
-	key.light_energy = 9.0
+	key.light_energy = 4.2
 	key.spot_range = 9.0
 	key.spot_angle = 30.0
 	key.shadow_enabled = true

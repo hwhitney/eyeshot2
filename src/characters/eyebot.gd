@@ -248,7 +248,7 @@ func set_iris_color(value: Color) -> void:
 func set_pink(value: bool) -> void:
 	pink = value
 	if _mats.has("sclera"):
-		_mats["sclera"].set_shader_parameter("albedo", Color("f4a9bd") if value else Color("f6f3ec"))
+		_mats["sclera"].set_shader_parameter("albedo", Color("f4a9bd") if value else Color("e6e3dc"))
 
 
 func set_aid(value: StringName) -> void:

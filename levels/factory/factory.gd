@@ -326,9 +326,9 @@ func _build_light() -> void:
 	env.ssao_intensity = 1.7
 	env.ssil_enabled = true
 	env.glow_enabled = true
-	env.glow_intensity = 0.5
-	env.glow_bloom = 0.04
-	env.glow_hdr_threshold = 1.2
+	env.glow_intensity = 0.35
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.75
 	env.fog_enabled = true
 	env.fog_light_color = Color("9aa6ba")
 	env.fog_density = 0.0022

@@ -220,9 +220,9 @@ func _build_light() -> void:
 	env.ssao_intensity = 1.8
 	env.ssil_enabled = true
 	env.glow_enabled = true
-	env.glow_intensity = 0.55
-	env.glow_bloom = 0.05
-	env.glow_hdr_threshold = 1.15
+	env.glow_intensity = 0.39
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.70
 	env.fog_enabled = true                          # damp air: the far fence and the heaps beyond it sit back
 	env.fog_light_color = Color("a9b2bc")
 	env.fog_density = 0.0045

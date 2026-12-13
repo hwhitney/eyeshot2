@@ -295,9 +295,9 @@ func _build_light() -> void:
 	env.ssao_intensity = 1.6
 	env.ssil_enabled = true
 	env.glow_enabled = true
-	env.glow_intensity = 0.7
-	env.glow_bloom = 0.06
-	env.glow_hdr_threshold = 1.1
+	env.glow_intensity = 0.39
+	env.glow_bloom = 0.0
+	env.glow_hdr_threshold = 1.65
 	env.fog_enabled = true                             # sea air: the ship and the far cranes sit back
 	env.fog_light_color = Color("6f6a8c")
 	env.fog_density = 0.0035
