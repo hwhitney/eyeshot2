@@ -8,7 +8,7 @@ extends RefCounted
 ##                            While your lens is away from home your whole side is short-sighted.
 ##   hill      FOCAL POINT    one spot in the level is in focus. Hold it alone to score; it moves.
 ##                            The farther you stand from it, the more the world blurs.
-##   payload   KIOSK RUN      violet walks an Eyebot kiosk across the level; amber stands in its way.
+##   payload   KIOSK RUN      violet walks an Eyebot kiosk across the level; orange stands in its way.
 ##                            Violet sees perfectly while beside the kiosk.
 ##   stations  CHART WAR      three eye charts stand about the level. Stand by one alone to take it.
 ##                            Charts held score over time, and sharpen the side that holds them:
@@ -45,7 +45,7 @@ var st: Dictionary = {}          ## what the clients are told
 var over := false                ## the objective has been won outright: the match should end the round
 
 var _next_send := 0
-var _bases: Array[Vector3] = []          # violet's end, amber's end
+var _bases: Array[Vector3] = []          # violet's end, orange's end
 var _centre := Vector3.ZERO
 var _hills: Array[Vector3] = []
 var _hill_i := 0
@@ -140,8 +140,19 @@ func spawn_for(id: int) -> Variant:
 	var side := Net.team_of(id)
 	if mode == "payload" and _full:
 		var group := 0 if stage <= LOAD else (1 if stage <= UNLOAD else 2)
+		# Never right on top of the kiosk: if this stage's places are too near it, violet comes in a stage
+		# behind and orange a stage ahead; failing that, as far off as this stage allows.
+		var cargo := cart_pos()
+		for g: int in [group, clampi(group + (1 if side == 1 else -1), 0, 2)]:
+			var clear: Array[Transform3D] = []
+			for sp: Transform3D in game.level.payload_spawns(side, g):
+				if sp.origin.distance_to(cargo) > SPAWN_CLEAR:
+					clear.append(sp)
+			if not clear.is_empty():
+				return clear[randi() % clear.size()]
 		var pool: Array[Transform3D] = game.level.payload_spawns(side, group)
-		return pool[randi() % pool.size()] if not pool.is_empty() else null
+		pool.sort_custom(func(a: Transform3D, b: Transform3D) -> bool: return a.origin.distance_to(cargo) > b.origin.distance_to(cargo))
+		return pool[randi() % mini(2, pool.size())] if not pool.is_empty() else null
 	var home: Vector3 = _bases[side]
 	if mode == "payload" and side == 0:
 		home = cart_pos().lerp(_bases[0], 0.5)       # violet comes back between its end and the kiosk
@@ -214,8 +225,16 @@ func _send() -> void:
 			st["cart"] = cart_pos()
 			st["prog"] = progress()
 			st["full"] = _full
+			st["docked"] = _docked if not _jacks.is_empty() else -2
+			var loose: Array = []
+			for jack: Dictionary in _jacks:
+				loose.append([jack["pos"], jack["yaw"], jack["holder"]])
+			st["jacks"] = loose
 			st["path"] = PackedVector3Array() if _full or _routes.is_empty() else _routes[0]
-			st["block"] = _count_near(cart_pos(), JACK_BLOCK, 1)
+			st["block"] = _count_near(cart_pos(), JACK_BLOCK, 1) if stage != DRIVE else _count_near(truck_xform() * Vector3(0.0, 0.0, -9.5), TRUCK_BLOCK, 1)
+			if _full:
+				st["door"] = cab_door()
+				st["seat"] = cab_seat()
 			st["left"] = maxf(0.0, (server.round_ends_msec - Time.get_ticks_msec()) / 1000.0)
 		"stations":
 			st["owners"] = _owners
@@ -316,8 +335,15 @@ const JACK_SPEED := 2.7          ## metres a second, pulled by one robot
 const JACK_TRAIL := 1.4          ## the jack follows this far behind whoever has the handle
 const JACK_GRAB := 2.4           ## how near the handle to take it
 const JACK_LOSE := 3.8           ## wander this far and the handle is let go
-const JACK_BLOCK := 3.5          ## an amber robot this near and the brake is on
-const TRUCK_SPEED := 3.4
+const JACK_BLOCK := 3.5          ## an orange robot this near and the brake is on
+const TRUCK_SPEED := 3.6
+const TRUCK_BACK_SPEED := 1.0    ## orange rolling a driverless truck back
+const PUSH_BACK_SPEED := 0.5     ## orange shoving the pallet jack back
+const PUSH_CLEAR := 6.0          ## no violet this near, or orange cannot shove it
+const CAB_DOOR := Vector3(-2.1, 0.0, -7.7)      ## in the truck's own space: beside the driver's door
+const CAB_SEAT := Vector3(-0.45, 1.05, -7.7)    ## and where the driver sits
+const CAB_REACH := 2.6
+const SPAWN_CLEAR := 20.0        ## nobody comes back in this near the kiosk
 const TRUCK_ESCORT := 9.0        ## violet must be this near the truck for it to roll
 const TRUCK_BLOCK := 7.0
 const LIFT_S := 7.0              ## the tail lift going up, or coming down
@@ -330,10 +356,23 @@ var _routes: Array = []                  # [haul 1, drive, haul 2]
 var _lens: Array[float] = [0.0, 0.0, 0.0]
 var _m := 0.0                            # metres along the route being travelled
 var _speed := 0.0
+var _roll := 0.0                         # metres a second, eased; negative when it is being pushed back
 var _hauler := 0                         # who has the handle (also: who is unpacking)
 var _stage_t := 0.0
 var _unpack := 0.0
 var _full := false                       # a delivery level, with a truck and a shop
+## The crate goes nowhere without a pallet jack under it. Five stand about the level; anyone may take
+## one (E) and walk off with it, and orange may pull the one out from under the crate. A side can have
+## two in hand at once, and one left standing rolls back to its place, so they cannot all be kept.
+const JACK_COUNT := 5
+const JACK_HOLD_MAX := 2
+const JACK_IDLE_S := 20.0
+const JACK_DOCK := 2.7           ## walk a jack this near the crate and it goes under
+const JACK_STEAL_GRACE := 4.0    ## a jack just put under the crate cannot be pulled straight out
+var _jacks: Array = []                   # {home, home_yaw, pos, yaw, holder, idle, held_s}
+var _docked := -1                        # which jack is under the crate
+var _docked_t := 0.0
+var _fetcher := 0                        # the violet robot sent for a jack
 
 
 func _length(line: PackedVector3Array) -> float:
@@ -352,14 +391,20 @@ func _heading(line: PackedVector3Array, metres: float) -> float:
 func _project(line: PackedVector3Array, at: Vector3, from: float) -> float:
 	var best := from
 	var best_d := 1e9
-	var m := maxf(from - 1.0, 0.0)
-	while m <= from + 7.0:
-		var p := _along(line, m)
-		var d := Vector2(p.x - at.x, p.z - at.z).length()
-		if d < best_d:
-			best_d = d
-			best = m
-		m += 0.2
+	var run := 0.0
+	for i in range(1, line.size()):
+		var a := Vector2(line[i - 1].x, line[i - 1].z)
+		var b := Vector2(line[i].x, line[i].z)
+		var seg := a.distance_to(b)
+		if seg > 0.001 and run + seg >= from - 1.5 and run <= from + 7.0:
+			var t := clampf((Vector2(at.x, at.z) - a).dot(b - a) / (seg * seg), 0.0, 1.0)
+			var m := clampf(run + t * seg, from - 1.5, from + 7.0)
+			var p := _along(line, m)
+			var d := Vector2(p.x - at.x, p.z - at.z).length()
+			if d < best_d:
+				best_d = d
+				best = m
+		run += seg
 	return best
 
 
@@ -388,6 +433,17 @@ static func heading(line: PackedVector3Array, metres: float) -> float:
 	return atan2(-(b.x - a.x), -(b.z - a.z)) if a.distance_to(b) > 0.01 else 0.0
 
 
+## Look-dev: --payload-stage=N[,metres[,unpacked]] starts the delivery part way through.
+func jump_to(spec: String) -> void:
+	var v := spec.split_floats(",")
+	stage = clampi(int(v[0]), 0, DONE)
+	_m = v[1] if v.size() > 1 else 0.0
+	_unpack = v[2] if v.size() > 2 else 0.0
+	_place_truck()
+	if not _jacks.is_empty() and stage <= HAUL_2 and (stage > HAUL_1 or _m > 0.0):
+		_docked = 0                # look-dev: part-way there, so it has its jack
+
+
 func _setup_payload() -> void:
 	_full = game.level.has_method(&"payload_route")
 	_routes = []
@@ -400,6 +456,7 @@ func _setup_payload() -> void:
 func _reset_payload() -> void:
 	stage = HAUL_1
 	_m = 0.0
+	_roll = 0.0
 	_speed = 0.0
 	_hauler = 0
 	_stage_t = 0.0
@@ -407,6 +464,140 @@ func _reset_payload() -> void:
 	if not _full:
 		_routes = []
 	_place_truck()
+	_place_jacks()
+
+
+## Two in the warehouse, one by the loading dock, two at the shops; each beside the route, on floor.
+func _place_jacks() -> void:
+	_jacks = []
+	_docked = -1
+	_fetcher = 0
+	if not _full:
+		return
+	var map: RID = game.get_world_3d().navigation_map
+	var spots := [[0, 9.0, 2.4], [0, 26.0, -2.4], [0, _lens[0] - 5.0, 2.6], [2, 7.0, -2.4], [2, 34.0, 2.4]]
+	for spot: Array in spots:
+		var line: PackedVector3Array = _routes[spot[0]]
+		var on := _along(line, float(spot[1]))
+		var yaw := _heading(line, float(spot[1]))
+		var want := on + Vector3(cos(yaw), 0.0, -sin(yaw)) * float(spot[2])
+		var snapped := NavigationServer3D.map_get_closest_point(map, want)
+		var home := snapped if snapped.distance_to(want) < 2.0 and snapped.length() > 0.01 else on
+		_jacks.append({"home": home, "home_yaw": yaw, "pos": home, "yaw": yaw, "holder": 0, "idle": 0.0, "held_s": 0.0})
+
+
+func _jack_of(id: int) -> int:
+	for i in _jacks.size():
+		if int(_jacks[i]["holder"]) == id:
+			return i
+	return -1
+
+
+func _jacks_held(side: int) -> int:
+	var n := 0
+	for jack: Dictionary in _jacks:
+		if int(jack["holder"]) != 0 and Net.team_of(int(jack["holder"])) == side:
+			n += 1
+	return n
+
+
+## The nearest jack standing free (not in a hand, not under the crate) to a point, or -1.
+func _free_jack(at: Vector3, reach: float) -> int:
+	var best := -1
+	for i in _jacks.size():
+		if i == _docked or int(_jacks[i]["holder"]) != 0:
+			continue
+		var gap: float = (_jacks[i]["pos"] as Vector3).distance_to(at)
+		if gap < reach and (best < 0 or gap < (_jacks[best]["pos"] as Vector3).distance_to(at)):
+			best = i
+	return best
+
+
+func _take_jack(i: int, id: int) -> void:
+	_jacks[i]["holder"] = id
+	_jacks[i]["idle"] = 0.0
+	_jacks[i]["held_s"] = 0.0
+	_next_send = 0
+
+
+func _drop_jack(i: int) -> void:
+	_jacks[i]["holder"] = 0
+	_jacks[i]["idle"] = 0.0
+	_next_send = 0
+
+
+func _tick_jacks(delta: float) -> void:
+	if _jacks.is_empty():
+		return
+	var cart := cart_pos()
+	var hauling: bool = stage in [HAUL_1, HAUL_2]
+	_docked_t += delta
+	for i in _jacks.size():
+		var jack: Dictionary = _jacks[i]
+		if i == _docked:
+			jack["pos"] = cart
+			continue
+		var who: int = jack["holder"]
+		if who != 0 and not (Net.players.has(who) and _alive(who)):
+			_drop_jack(i)
+			who = 0
+		if who == 0:
+			jack["idle"] = float(jack["idle"]) + delta
+			if float(jack["idle"]) > JACK_IDLE_S and (jack["pos"] as Vector3).distance_to(jack["home"]) > 1.0:
+				jack["pos"] = jack["home"]          # nobody wants it: it is wheeled back to where it lives
+				jack["yaw"] = jack["home_yaw"]
+				_next_send = 0
+			continue
+		# In a hand it trails behind like a trailer: the handle to whoever pulls, the forks behind.
+		var at := _pos(who)
+		var back: Vector3 = (jack["pos"] as Vector3) - at
+		back.y = 0.0
+		if back.length() > 0.05:
+			back = back.normalized()
+			jack["pos"] = at + back * JACK_TRAIL
+			jack["yaw"] = atan2(-back.x, -back.z)
+		jack["held_s"] = float(jack["held_s"]) + delta
+		if Net.team_of(who) == 0 and hauling and _docked < 0 and _near(at, cart, JACK_DOCK):
+			# Walked up to the crate: it goes under, and they have the handle.
+			_docked = i
+			_docked_t = 0.0
+			jack["holder"] = 0
+			_hauler = who
+			_fetcher = 0
+			_note("THE PALLET JACK IS UNDER THE CRATE", 0)
+			_next_send = 0
+		elif who < 0 and Net.team_of(who) == 1 and (float(jack["held_s"]) > 14.0 or _near(at, jack["home"], 3.0) and float(jack["held_s"]) > 4.0):
+			_drop_jack(i)                            # a robot does not stand holding one all round
+	# Robots help themselves: a violet one is sent for a jack when the crate has none.
+	if hauling and _docked < 0 and _jacks_held(0) == 0:
+		var want := _free_jack(cart, 9999.0)
+		if want >= 0:
+			var spot: Vector3 = _jacks[want]["pos"]
+			if not (Net.players.has(_fetcher) and _alive(_fetcher)):
+				_fetcher = 0
+				for id: int in Net.players:
+					if id < 0 and Net.team_of(id) == 0 and _alive(id) and (_fetcher == 0 or _pos(id).distance_to(spot) < _pos(_fetcher).distance_to(spot)):
+						_fetcher = id
+			if _fetcher != 0 and _near(_pos(_fetcher), spot, JACK_GRAB):
+				_take_jack(want, _fetcher)
+	elif _docked >= 0:
+		_fetcher = 0
+	# An orange robot alone at the crate pulls the jack out from under it.
+	if hauling and _docked >= 0 and _hauler == 0 and _docked_t > JACK_STEAL_GRACE * 2.0 and _count_near(cart, PUSH_CLEAR, 0) == 0 and _jacks_held(1) < JACK_HOLD_MAX:
+		for id: int in Net.players:
+			if id < 0 and Net.team_of(id) == 1 and _alive(id) and _jack_of(id) < 0 and _near(_pos(id), cart, JACK_GRAB):
+				_steal(id)
+				break
+
+
+func _steal(id: int) -> void:
+	var i := _docked
+	_docked = -1
+	_roll = 0.0
+	_hauler = 0
+	_jacks[i]["pos"] = cart_pos()
+	_take_jack(i, id)
+	_note("ORANGE HAS PULLED THE PALLET JACK OUT")
 
 
 func _route() -> PackedVector3Array:
@@ -495,9 +686,15 @@ func _advance(to: int) -> void:
 	stage = to
 	_m = 0.0
 	_speed = 0.0
+	_roll = 0.0
 	_stage_t = 0.0
 	_hauler = 0
 	_next_send = 0
+	if to == UNPACK and _docked >= 0:
+		# Set down at the shop: the jack is pulled out and left beside it.
+		_jacks[_docked]["pos"] = cart_pos() + Vector3(1.6, 0.0, 1.2)
+		_drop_jack(_docked)
+		_docked = -1
 	if to in [DRIVE, HAUL_2, UNPACK]:
 		server.round_ends_msec += int(STAGE_BONUS_S * 1000.0)
 	match to:
@@ -514,13 +711,50 @@ func _advance(to: int) -> void:
 
 ## E at the handle: take it, or let it go. At the delivered crate: start, or stop, unpacking.
 func use(id: int) -> void:
-	if mode != "payload" or Net.team_of(id) != 0 or not _alive(id) or not stage in [HAUL_1, HAUL_2, UNPACK]:
+	if mode != "payload" or not _alive(id):
 		return
-	if _hauler == id:
-		_hauler = 0
-	elif _hauler == 0 and _near(_pos(id), cart_pos(), JACK_GRAB if stage != UNPACK else UNPACK_REACH):
-		_hauler = id
+	var side := Net.team_of(id)
+	var at := _pos(id)
 	_next_send = 0
+	var mine := _jack_of(id)
+	if mine >= 0:
+		_drop_jack(mine)                 # leave the one in hand where it stands
+		return
+	var hauling: bool = stage in [HAUL_1, HAUL_2]
+	if side == 0 and _hauler == id:
+		_hauler = 0
+		return
+	if side == 0 and _hauler == 0 and stage == DRIVE and _near(at, cab_door(), CAB_REACH):
+		_hauler = id
+		return
+	if side == 0 and _hauler == 0 and stage == UNPACK and _near(at, cart_pos(), UNPACK_REACH):
+		_hauler = id
+		return
+	if hauling and _near(at, cart_pos(), JACK_GRAB) and (_docked >= 0 or _jacks.is_empty()) and _hauler == 0:
+		if side == 0:
+			_hauler = id
+			return
+		if _docked >= 0 and _docked_t > JACK_STEAL_GRACE and _jacks_held(1) < JACK_HOLD_MAX:
+			_steal(id)
+			return
+	var free := _free_jack(at, JACK_GRAB)
+	if free >= 0 and _jacks_held(side) < JACK_HOLD_MAX:
+		_take_jack(free, id)
+
+
+## Where the truck is on its road, as a transform (origin under the tail lift, nose along -Z).
+func truck_xform() -> Transform3D:
+	var along_m := 0.0 if stage < DRIVE else (_m if stage == DRIVE else _lens[1])
+	return Transform3D(Basis(Vector3.UP, _heading(_routes[1], along_m)), _along(_routes[1], along_m))
+
+
+## The ground beside the driver's door, and the driver's seat.
+func cab_door() -> Vector3:
+	return truck_xform() * CAB_DOOR
+
+
+func cab_seat() -> Vector3:
+	return truck_xform() * CAB_SEAT
 
 
 func _tick_payload(delta: float) -> void:
@@ -528,28 +762,52 @@ func _tick_payload(delta: float) -> void:
 		return
 	var at := cart_pos()
 	_speed = 0.0
-	if _hauler != 0 and (not Net.players.has(_hauler) or not _alive(_hauler) or not _near(_pos(_hauler), at, JACK_LOSE)):
-		_hauler = 0
+	_tick_jacks(delta)
+	var has_jack: bool = _docked >= 0 or _jacks.is_empty()      # no loose jacks off a delivery level: it has its own
+	if _hauler != 0:
+		var held := Net.players.has(_hauler) and _alive(_hauler)
+		if held and stage == DRIVE:
+			held = _near(_pos(_hauler), cab_seat(), 4.0)
+		elif held:
+			held = _near(_pos(_hauler), at, JACK_LOSE)
+		if not held:
+			_hauler = 0
 	match stage:
 		HAUL_1, HAUL_2:
 			var line := _route()
 			var total := _length(line)
-			if _hauler == 0:
+			if not has_jack:
+				_hauler = 0
+			elif _hauler == 0:
 				# A robot at the handle takes it without being asked.
 				for id: int in Net.players:
 					if id < 0 and Net.team_of(id) == 0 and _alive(id) and _near(_pos(id), at, JACK_GRAB):
 						_hauler = id
 						break
-			if _hauler != 0 and _count_near(at, JACK_BLOCK, 1) == 0:
+			var blockers := _count_near(at, JACK_BLOCK, 1)
+			if not has_jack:
+				_roll = move_toward(_roll, 0.0, 8.0 * delta)      # a tonne of crate on a pallet, and nothing under it
+			elif _hauler != 0 and blockers == 0:
+				# The jack trails whoever has the handle: it eases up to its place behind them, so it rolls, not hops.
 				var want := minf(_project(line, _pos(_hauler), _m) - JACK_TRAIL, total)
 				var help := minf(1.0 + 0.15 * (_count_near(at, 4.5, 0) - 1), 1.3)
-				var step := clampf(want - _m, 0.0, JACK_SPEED * help * delta)
+				var roll := clampf((want - _m) * 3.2, 0.0, JACK_SPEED * help)
 				# The last stretch rolls home by itself, or the puller would have to walk through the wall.
 				if total - _m < JACK_TRAIL + 0.6:
-					step = minf(JACK_SPEED * delta, total - _m)
-				_m += step
-				_speed = step / maxf(delta, 0.0001)
+					roll = JACK_SPEED
+				# It is a tonne of kiosk on small wheels: it takes a moment to get going and to stop.
+				_roll = move_toward(_roll, roll, (4.5 if roll > _roll else 7.0) * delta)
+			elif blockers > 0 and _count_near(at, PUSH_CLEAR, 0) == 0:
+				# Orange alone at the crate shoves it back the way it came: slowly, and never past where the stage began.
+				_roll = move_toward(_roll, -PUSH_BACK_SPEED if _m > 0.05 else 0.0, 4.0 * delta)
+			elif blockers > 0:
+				_roll = move_toward(_roll, 0.0, 8.0 * delta)      # somebody in the way: it is stopped
+			else:
+				_roll = move_toward(_roll, 0.0, 2.4 * delta)      # let go: it coasts to a stand
+			_m = clampf(_m + _roll * delta, 0.0, total)
+			_speed = _roll
 			if _m >= total - 0.03:
+				_roll = 0.0
 				if not _full:
 					_advance(DONE)
 				else:
@@ -559,12 +817,27 @@ func _tick_payload(delta: float) -> void:
 			if _stage_t >= LIFT_S:
 				_advance(DRIVE if stage == LOAD else HAUL_2)
 		DRIVE:
-			var mid := at + Vector3.FORWARD.rotated(Vector3.UP, _heading(_routes[1], _m)) * 4.0
-			if _count_near(mid, TRUCK_ESCORT, 0) > 0 and _count_near(mid, TRUCK_BLOCK, 1) == 0:
-				var step := minf(TRUCK_SPEED * delta, _lens[1] - _m)
-				_m += step
-				_speed = step / maxf(delta, 0.0001)
+			if _hauler == 0:
+				# A robot at the driver's door gets in.
+				for id: int in Net.players:
+					if id < 0 and Net.team_of(id) == 0 and _alive(id) and _near(_pos(id), cab_door(), CAB_REACH):
+						_hauler = id
+						break
+			var nose := truck_xform() * Vector3(0.0, 0.0, -9.5)
+			var ahead := _count_near(nose, TRUCK_BLOCK, 1)
+			var roll := 0.0
+			if _hauler != 0 and ahead == 0:
+				roll = TRUCK_SPEED
+			elif _hauler == 0 and _count_near(truck_xform() * Vector3(0.0, 0.0, -4.5), TRUCK_BLOCK, 1) > 0 \
+					and _count_near(truck_xform() * Vector3(0.0, 0.0, -4.5), TRUCK_ESCORT, 0) == 0 and _m > 0.05:
+				roll = -TRUCK_BACK_SPEED          # nobody at the wheel and only orange about: they roll it back
+			_roll = move_toward(_roll, roll, 2.5 * delta)
+			_m = clampf(_m + _roll * delta, 0.0, _lens[1])
+			_speed = _roll
+			if _hauler < 0 and game.bots != null:
+				game.bots.pin(_hauler, cab_seat())          # a robot at the wheel goes where the truck goes
 			if _m >= _lens[1] - 0.03:
+				_roll = 0.0
 				_advance(UNLOAD)
 		UNPACK:
 			if _hauler == 0:
@@ -709,14 +982,27 @@ func bot_goal(id: int, at: Vector3) -> Vector3:
 			return _hills[_hill_i] + jitter if not _near(at, _hills[_hill_i], HILL_RADIUS * 0.6) else Vector3.INF
 		"payload":
 			var cart := cart_pos()
+			if side == 1 and stage == DRIVE:
+				return truck_xform() * Vector3(0.0, 0.0, -11.0) + jitter       # stand in the road in front of it
+			var mine := _jack_of(id)
+			if side == 1 and mine >= 0:
+				return _jacks[mine]["home"]                      # off with it
 			if side == 1:
 				return cart + jitter if not _near(at, cart, JACK_BLOCK * 0.7) else Vector3.INF
+			if mine >= 0:
+				return cart                                       # bring it to the crate
+			if id == _fetcher and _docked < 0 and stage in [HAUL_1, HAUL_2]:
+				var want := _free_jack(cart, 9999.0)
+				if want >= 0:
+					return _jacks[want]["pos"]
 			if id == _hauler and stage in [HAUL_1, HAUL_2]:
 				return _along(_route(), _m + 4.0)                 # pull it on down the road
 			if id == _hauler:
 				return Vector3.INF
+			if stage == DRIVE and _hauler == 0:
+				return cab_door()                                 # somebody has to drive
 			if stage == DRIVE:
-				return cart + Vector3.FORWARD.rotated(Vector3.UP, _heading(_routes[1], _m)) * 4.0 + jitter * 1.5
+				return truck_xform() * Vector3(3.0 if id % 2 == 0 else -3.0, 0.0, -4.0) + jitter
 			return cart + jitter * 0.6 if not _near(at, cart, 2.0) else Vector3.INF
 		"stations":
 			var best := Vector3.INF

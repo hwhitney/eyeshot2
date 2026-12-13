@@ -231,7 +231,7 @@ for i, (x, y, yaw) in enumerate(((-83.0, L.HY - 0.06, 0), (-83.0, -L.HY + 0.06, 
                                  (83.4, -L.CON + 0.06, 180), (L.SHOP_X0 - 0.46, 13.0, -90), (L.MX0 - 0.06, -12.0, -90))):
     model(f"Extinguisher{i}", "extinguisher", x, y, 0.0, yaw, parent="Props")
 
-# ---- where the two sides come in. v = violet (delivering), a = amber (stopping them); 0, 1, 2 = warehouse, road, retail ----
+# ---- where the two sides come in. v = violet (delivering), a = orange (stopping them); 0, 1, 2 = warehouse, road, retail ----
 SPAWNS = {
     "v0": ((-96.4, 7.0, -90), (-96.4, 11.5, -90), (-96.4, -6.8, -90), (-96.4, -11.5, -90), (-95.0, 14.6, -90), (-95.0, -14.8, -90)),
     "a0": ((-57.5, 14.5, 90), (-55.0, 16.4, 90), (-53.5, 13.5, 90), (-54.0, -14.0, 90), (-57.5, -16.5, 90), (-54.6, -18.2, 90)),

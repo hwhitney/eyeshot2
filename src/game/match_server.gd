@@ -93,6 +93,26 @@ var round_active := true
 var round_ends_msec := 0
 var lobby := false               ## nobody plays yet: sides are being picked
 var _closing := false
+var scan_ms := 3600              ## the kiosk's eye scan: six meridians, twice round
+var scan_result_ms := 2200       ## how long its reading stays up before the chart
+## The kiosk's known fault: one start in three, the screen goes blue (no signal) and somebody has to
+## open the cabinet and push the HDMI lead back in. station -> {state, fixer, until}; and the stations
+## that have just been fixed, which then work once for certain.
+var hdmi_fault := 0.33
+var net_fault := 0.33            ## and one in three, the internet is too slow: turn the aerial, low data mode
+const FAULT_SLOW := 4            ## too slow, aerial not yet turned
+const FAULT_AERIAL := 5          ## somebody is turning it
+const FAULT_LOWDATA := 6         ## aerial turned: low data mode still to switch on
+var hdmi_fix_ms := 3000
+var faults: Dictionary = {}
+var _fixed: Dictionary = {}
+const FAULT_BLUE := 1            ## blue screen, cabinet shut
+const FAULT_OPEN := 2            ## cabinet open, lead hanging loose
+const FAULT_FIXING := 3          ## somebody has a hand on it
+var _jump := ""
+var _keep_place := false
+var _placing := false
+var _side_ends: Array = []       # a plain team game: where each side comes in
 var _next_round_msec := 0
 ## peer id -> { name, kills, deaths, eyeshots, exams, soaked }
 var scores: Dictionary = {}
@@ -103,6 +123,12 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 	game = p_game
 	contacts_safe_s = float(args.get("contacts-wear", contacts_safe_s))
 	surgery_scale = float(args.get("surgery-scale", 1.0))
+	hdmi_fault = float(args.get("hdmi-fault", hdmi_fault))
+	hdmi_fix_ms = int(args.get("hdmi-fix-ms", hdmi_fix_ms))
+	net_fault = float(args.get("net-fault", 0.0 if args.has("hdmi-fault") else net_fault))
+	if args.has("scan-ms"):
+		scan_ms = int(args["scan-ms"])
+		scan_result_ms = int(args["scan-ms"])
 	# Look-dev: --rx=sphere,cylinder,axis,accommodation gives the host those eyes.
 	if args.has("rx"):
 		var v := str(args["rx"]).split_floats(",")
@@ -119,7 +145,9 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 	props.setup(self, game, game.level.props())
 	if Net.outbreak():
 		_outbreak_reset()
+	_keep_place = args.has("at")        # look-dev: the host stays where --at put it
 	if Objectives.is_objective(str(Net.settings.get("mode", "solo"))):
+		_jump = str(args.get("payload-stage", ""))
 		objectives = Objectives.new()
 		objectives.setup(self, game)
 	for point: Dictionary in game.level.pickup_points():
@@ -205,7 +233,7 @@ func _tick_round(now: int) -> void:
 # ---- the lobby: sides are picked, then the host starts the round -----------------
 
 func _wants_lobby() -> bool:
-	return bool(Net.settings.get("lobby", false)) and Net.teams_on() and not Net.outbreak() and not Net.is_dedicated
+	return bool(Net.settings.get("lobby", false)) and not Net.is_dedicated
 
 
 func _open_lobby() -> void:
@@ -220,6 +248,8 @@ func _open_lobby() -> void:
 func request_side(id: int, who: int, side: int) -> void:
 	if not lobby or not Net.players.has(who) or not Net.players.has(id) or side < 0 or side > 1:
 		return
+	if not Net.teams_on() or Net.outbreak():
+		return                     # no sides to pick
 	if who != id and id != 1:
 		return                     # only the host moves other people (and robots)
 	Net.set_team(who, side)
@@ -243,6 +273,10 @@ func _start_round(now: int) -> void:
 	round_active = true
 	if objectives != null:
 		objectives.reset()
+	for station: int in faults:
+		game.broadcast(&"_ev_kiosk", [station, 0, 0, 0.0])
+	faults.clear()
+	_fixed.clear()
 	rockets.clear()
 	bolts.clear()
 	round_ends_msec = now + int(round_seconds * 1000.0)
@@ -273,6 +307,8 @@ func _start_round(now: int) -> void:
 		_respawn(id, s, now)
 	if Net.outbreak():
 		_outbreak_reset()
+	if game.bots != null:
+		game.bots.resync()
 	game.broadcast(&"_ev_scores", [scores])
 
 
@@ -403,6 +439,7 @@ func tick(delta: float) -> void:
 	_tick_round(now)
 	if not round_active:
 		return
+	_tick_faults(now)
 	_tick_outbreak(now)
 	if objectives != null:
 		objectives.tick(now, delta)
@@ -458,6 +495,14 @@ func tick(delta: float) -> void:
 			var kiosk: Vector3 = game.stations[s["exam"]["station"]]["xform"].origin
 			if pos.distance_to(kiosk) > EXAM_LEAVE:
 				_end_exam(id, s, 3)
+			elif int(s["exam"].get("phase", 2)) == 0 and now >= int(s["exam"]["until"]):
+				# The eye scanner has gone round: it reports the eyes it measured, then the chart comes up.
+				s["exam"]["phase"] = 1
+				s["exam"]["until"] = now + scan_result_ms
+				game.send_to(id, &"_ev_scan", [1, s["exam"]["station"], s["rx"], 0.0])
+			elif int(s["exam"].get("phase", 2)) == 1 and now >= int(s["exam"]["until"]):
+				s["exam"]["phase"] = 2
+				game.send_to(id, &"_ev_exam", [0, s["exam"]["station"], 0, 0, s["exam"]["lines"][0]])
 		# Contacts: safe for a while, then the cornea starves until they come out.
 		if s["aid"] == &"contacts":
 			s["worn_s"] += delta
@@ -484,6 +529,24 @@ func _far_spawn(id: int) -> Transform3D:
 	return scored[randi() % mini(3, scored.size())][1]
 
 
+## A team game: each side comes in at its own end of the level, never among the other side.
+## The ends are the two spawn points farthest apart; a side uses the third of the spawns nearest its end.
+func _side_spawn(side: int) -> Transform3D:
+	var spawns: Array[Transform3D] = game.level.spawn_points()
+	if _side_ends.is_empty():
+		var best := -1.0
+		_side_ends = [spawns[0].origin, spawns[0].origin]
+		for a: Transform3D in spawns:
+			for b: Transform3D in spawns:
+				if a.origin.distance_to(b.origin) > best:
+					best = a.origin.distance_to(b.origin)
+					_side_ends = [a.origin, b.origin]
+	var own: Vector3 = _side_ends[side]
+	var sorted := spawns.duplicate()
+	sorted.sort_custom(func(a: Transform3D, b: Transform3D) -> bool: return a.origin.distance_to(own) < b.origin.distance_to(own))
+	return sorted[randi() % maxi(1, mini(sorted.size() / 3, 6))]
+
+
 func _respawn(id: int, s: Dictionary, now: int) -> void:
 	_tap("respawn", {"who": id})
 	s["alive"] = true
@@ -497,6 +560,8 @@ func _respawn(id: int, s: Dictionary, now: int) -> void:
 	var spawn: Transform3D = _far_spawn(id)
 	if objectives != null and objectives.spawn_for(id) != null:
 		spawn = objectives.spawn_for(id)
+	elif Net.teams_on() and not Net.outbreak() and Net.team_of(id) >= 0:
+		spawn = _side_spawn(Net.team_of(id))
 	var yaw := spawn.basis.get_euler().y
 	# Record the spawn as their position so the move check accepts the jump.
 	last[id] = {"pos": spawn.origin, "yaw": yaw, "pitch": 0.0, "flags": 0, "msec": now, "speed": 0.0}
@@ -507,6 +572,16 @@ func _respawn(id: int, s: Dictionary, now: int) -> void:
 ## Late joiners need the world as it is now: pickups on the floor, who wears
 ## what and who holds what.
 func _sync_new_peers() -> void:
+	_sync_each()
+	if _jump != "" and objectives != null and objectives.mode == "payload" and not objectives._routes.is_empty():
+		objectives.jump_to(_jump)
+		_jump = ""
+	if _placing and game.bots != null:
+		game.bots.resync()
+	_placing = false
+
+
+func _sync_each() -> void:
 	for id: int in Net.players:
 		if _synced.has(id):
 			continue
@@ -516,6 +591,10 @@ func _sync_new_peers() -> void:
 			var side: int = game.bots.take_sub(str(Net.players[id]["name"]))
 			if side >= 0:
 				Net.set_team(id, side)
+		if Net.teams_on() and not Net.outbreak() and not lobby and round_active and not (_keep_place and id == 1):
+			# Whoever arrives comes in where their side does, not wherever the level first put them.
+			_respawn(id, state(id), Time.get_ticks_msec())
+			_placing = true
 		score(id)
 		game.broadcast(&"_ev_scores", [scores])
 		game.send_to(id, &"_ev_rx", state(id)["rx"])
@@ -529,6 +608,9 @@ func _sync_new_peers() -> void:
 			game.send_to(id, &"_ev_round", [0, maxf(0.0, (round_ends_msec - Time.get_ticks_msec()) / 1000.0), {}])
 		for pid: int in pickups:
 			game.send_to(id, &"_ev_pickup_add", [pid, pickups[pid]["kind"], pickups[pid]["pos"], pickups[pid]["power"]])
+		for station: int in faults:
+			var shown: int = {FAULT_FIXING: FAULT_OPEN, FAULT_AERIAL: FAULT_SLOW}.get(int(faults[station]["state"]), int(faults[station]["state"]))
+			game.send_to(id, &"_ev_kiosk", [station, shown, 0, 0.0])
 		for other: int in players:
 			var o: Dictionary = players[other]
 			if o["pink"]:
@@ -1128,7 +1210,7 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 		return
 	if attacker != 0 and Time.get_ticks_msec() < int(v.get("safe_until", 0)):
 		return            # just back on their feet
-	if Net.same_team(attacker, victim):
+	if Net.same_team(attacker, victim) and not bool(Net.settings.get("friendly_fire", false)):
 		return            # no friendly fire: not damage, not conditions
 	if Net.twist() == "oneshot" and attacker != 0 and attacker != victim:
 		amount = 99
@@ -1350,6 +1432,17 @@ func request_interact(id: int, station: int) -> void:
 		return
 	if objectives != null and not objectives.may_test(id, station):
 		return          # the kiosk being delivered is still in its crate, or it is not theirs to test
+	if faults.has(station):
+		_service(id, station)
+		return
+	var luck := randf()
+	if not _fixed.has(station) and luck < hdmi_fault + net_fault:
+		var what := FAULT_BLUE if luck < hdmi_fault else FAULT_SLOW
+		faults[station] = {"state": what, "fixer": 0, "until": 0}
+		_tap("kiosk", {"station": station, "what": "no signal" if what == FAULT_BLUE else "slow internet"})
+		game.broadcast(&"_ev_kiosk", [station, what, id, 0.0])
+		return
+	_fixed.erase(station)
 	var lines := PackedStringArray()
 	for i in EXAM_LINES:
 		# Like a real chart: no letter twice in a line.
@@ -1357,15 +1450,62 @@ func request_interact(id: int, station: int) -> void:
 		pool.shuffle()
 		var line := "".join(PackedStringArray(pool.slice(0, EXAM_PER_LINE)))
 		lines.append(line)
-	s["exam"] = {"station": station, "lines": lines, "line": 0, "idx": 0}
-	game.send_to(id, &"_ev_exam", [0, station, 0, 0, lines[0]])
+	# First the eye scanner (see kiosk.gd): the red light goes round the six meridians, twice.
+	s["exam"] = {"station": station, "lines": lines, "line": 0, "idx": 0, "phase": 0, "until": Time.get_ticks_msec() + scan_ms}
+	game.send_to(id, &"_ev_scan", [0, station, s["rx"], scan_ms / 1000.0])
+
+
+## E at a kiosk with no picture: open it up, then push the HDMI lead home (stay by it while you do).
+func _service(id: int, station: int) -> void:
+	var f: Dictionary = faults[station]
+	if f["state"] == FAULT_BLUE:
+		f["state"] = FAULT_OPEN
+		game.broadcast(&"_ev_kiosk", [station, FAULT_OPEN, id, 0.0])
+	elif f["state"] == FAULT_SLOW:
+		f["state"] = FAULT_AERIAL
+		f["fixer"] = id
+		f["until"] = Time.get_ticks_msec() + hdmi_fix_ms
+		game.broadcast(&"_ev_kiosk", [station, FAULT_AERIAL, id, hdmi_fix_ms / 1000.0])
+	elif f["state"] == FAULT_LOWDATA and Time.get_ticks_msec() >= int(f["until"]):
+		faults.erase(station)
+		_fixed[station] = true
+		_tap("kiosk", {"station": station, "what": "low data mode", "who": id})
+		game.broadcast(&"_ev_kiosk", [station, 0, id, 0.0])
+	elif f["state"] == FAULT_OPEN:
+		f["state"] = FAULT_FIXING
+		f["fixer"] = id
+		f["until"] = Time.get_ticks_msec() + hdmi_fix_ms
+		game.broadcast(&"_ev_kiosk", [station, FAULT_FIXING, id, hdmi_fix_ms / 1000.0])
+
+
+func _tick_faults(now: int) -> void:
+	for station: int in faults.keys():
+		var f: Dictionary = faults[station]
+		if f["state"] != FAULT_FIXING and f["state"] != FAULT_AERIAL:
+			continue
+		var aerial: bool = f["state"] == FAULT_AERIAL
+		var who: int = f["fixer"]
+		var there: bool = players.has(who) and players[who]["alive"] and last.has(who) \
+				and last[who]["pos"].distance_to(game.stations[station]["xform"].origin) <= EXAM_LEAVE
+		if not there:
+			f["state"] = FAULT_SLOW if aerial else FAULT_OPEN          # they walked off or went down: not done
+			game.broadcast(&"_ev_kiosk", [station, f["state"], who, 0.0])
+		elif aerial and now >= int(f["until"]):
+			f["state"] = FAULT_LOWDATA
+			f["until"] = now + 400           # a beat, so one press is not two
+			game.broadcast(&"_ev_kiosk", [station, FAULT_LOWDATA, who, 0.0])
+		elif now >= int(f["until"]):
+			faults.erase(station)
+			_fixed[station] = true
+			_tap("kiosk", {"station": station, "what": "hdmi reseated", "who": who})
+			game.broadcast(&"_ev_kiosk", [station, 0, who, 0.0])
 
 
 func exam_key(id: int, letter: String) -> void:
 	if not Net.players.has(id):
 		return
 	var s := state(id)
-	if s["exam"].is_empty() or letter.length() != 1:
+	if s["exam"].is_empty() or letter.length() != 1 or int(s["exam"].get("phase", 2)) != 2:
 		return
 	var e: Dictionary = s["exam"]
 	var want: String = e["lines"][e["line"]][e["idx"]]

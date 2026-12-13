@@ -234,6 +234,14 @@ func myopia_diopters() -> float:
 ## The eye's focusing error with nothing in front of it, dioptres. Surgery
 ## reshapes the eye to zero; a myopia hit pushes it short-sighted for a while,
 ## and no lens the player is wearing was made for that.
+## A prescription as it is written: sphere, cylinder x axis.
+static func rx_line(rx: Array) -> String:
+	var text := "SPH %s" % signed(float(rx[0]))
+	if rx.size() > 2 and absf(float(rx[1])) > 0.01:
+		text += "   CYL %s × %03d" % [signed(float(rx[1])), int(rx[2])]
+	return text
+
+
 func error_bare() -> float:
 	if corrected or mode_clear:
 		return 0.0

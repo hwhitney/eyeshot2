@@ -12,6 +12,8 @@ var fov := 75.0             ## vertical field of view, degrees
 var brightness := 1.0       ## world brightness; never touches the HUD
 var volume := 1.0           ## master volume, 0..1
 var fullscreen := false
+## Test mode: nothing is drawn over your sight (no blur, no conditions), so levels and modes can be looked at.
+var clear_sight := false
 ## Company in-jokes scattered about (board scribbles, crate stencils, kiosk quirks). Off hides them all.
 var easter_eggs := true
 ## Cosmetics: what is worn, what is owned ("hat:crown", "spray:blink") and how many knock-outs to the next loot drop.
@@ -25,7 +27,7 @@ var loot_in := 3
 ## Service record: lifetime counts on this machine ("kills", "eyeshots", "rounds", "wins", ...). Shown in the locker.
 var career: Dictionary = {}
 var _career_dirty := false
-const SAVED: Array[String] = ["sensitivity", "fov", "brightness", "volume", "fullscreen", "easter_eggs", "hat", "spray", "owned", "unlock_all", "loot_in", "career"]
+const SAVED: Array[String] = ["sensitivity", "fov", "brightness", "volume", "fullscreen", "clear_sight", "easter_eggs", "hat", "spray", "owned", "unlock_all", "loot_in", "career"]
 
 
 func _ready() -> void:
@@ -36,6 +38,7 @@ func _ready() -> void:
 		brightness = clampf(float(cfg.get_value(SECTION, "brightness", brightness)), 0.6, 1.6)
 		volume = clampf(float(cfg.get_value(SECTION, "volume", volume)), 0.0, 1.0)
 		fullscreen = bool(cfg.get_value(SECTION, "fullscreen", fullscreen))
+		clear_sight = bool(cfg.get_value(SECTION, "clear_sight", clear_sight))
 		easter_eggs = bool(cfg.get_value(SECTION, "easter_eggs", easter_eggs))
 		hat = str(cfg.get_value(SECTION, "hat", hat))
 		spray = str(cfg.get_value(SECTION, "spray", spray))

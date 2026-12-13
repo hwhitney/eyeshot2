@@ -24,6 +24,7 @@ var _front: VBoxContainer
 var _bots: SpinBox
 var _tier: OptionButton
 var _head: OptionButton
+var _level_before := 0
 var _preview: SubViewport          # a turning robot wearing the chosen head
 var _preview_bot: Node3D
 var _host_btn: Button
@@ -33,6 +34,7 @@ var _round: OptionButton
 var _mode: OptionButton
 var _twist: OptionButton
 var _rotate: OptionButton
+var _ff: CheckButton
 var _twist_blurb: Label
 var _level_shot: TextureRect
 var _level_blurb: Label
@@ -53,9 +55,9 @@ const ROUNDS := [300, 600, 900]
 ## The modes the menu offers. Lens Heist, Focal Point, Chart War and One Good Pair still run
 ## (--mode=ctf|hill|stations|specs) but are put away until each has a level made for it.
 const MENU_MODES: Array[String] = ["solo", "teams", "outbreak", "payload"]
-const MODE_BLURBS: Array[String] = ["", "Violet against amber. No friendly fire.",
+const MODE_BLURBS: Array[String] = ["", "Violet against orange. No friendly fire.",
 	"Pink eye spreads by knock-out, or four seconds at arm's length. The pink-eyed carry only a penlight.",
-	"Violet delivers a new kiosk: pallet jack to the truck, walk the truck to the shops, pallet jack to the optician, unpack it, pass its vision test. Amber stops them. Played on THE DELIVERY."]
+	"Violet delivers a new kiosk: pallet jack to the truck, walk the truck to the shops, pallet jack to the optician, unpack it, pass its vision test. Orange stops them. Played on THE DELIVERY."]
 
 const TIPS: Array[String] = [
 	"You spawn with your own prescription. Find glasses or contacts that match it.",
@@ -102,6 +104,7 @@ func _on_host_pressed() -> void:
 	Net.settings["mode"] = MENU_MODES[clampi(_mode.selected, 0, MENU_MODES.size() - 1)]
 	if Net.settings["mode"] == "payload" and Net.LEVELS.has("delivery"):
 		Net.settings["level"] = "delivery"          # the kiosk run has its own level
+	Net.settings["friendly_fire"] = _ff.button_pressed
 	Net.settings["lobby"] = true                # team games open on the pick-sides screen
 	Net.settings["twist"] = Net.TWISTS.keys()[_twist.selected]
 	Net.settings["rotate"] = _rotate.selected == 1
@@ -411,6 +414,11 @@ func _page_play() -> Control:
 	after_col.add_child(_rotate)
 	twist_row.add_child(after_col)
 	col.add_child(twist_row)
+	_ff = CheckButton.new()
+	_ff.text = "FRIENDLY FIRE (team games)"
+	_ff.button_pressed = false
+	_ff.add_theme_color_override("font_color", Color("9a8fc0"))
+	col.add_child(_ff)
 	_twist_blurb = _dim_label("")
 	_twist_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_twist_blurb.visible = false
@@ -428,6 +436,7 @@ func _page_play() -> Control:
 		_tip.visible = _page == "play" and lines.is_empty()       # the panel grows down over it
 	_twist.item_selected.connect(explain)
 	_mode.item_selected.connect(explain)
+	_mode.item_selected.connect(func(_i: int) -> void: _lock_level())
 
 	_host_btn = Button.new()
 	_host_btn.text = "HOST A GAME"
@@ -443,8 +452,27 @@ const LEVEL_BLURBS := {
 	"scrapyard": "Open ground under a turning crane magnet. A compactor makes a risky shortcut.",
 	"factory": "Two running belts that carry you, a welding arm, a paint booth and a freight lift.",
 	"docks": "A container quay at dusk: decks on the stacks, a gantry crane that sets its load down, a reefer full of fog.",
+	"delivery": "Made for the Kiosk Run: a distribution warehouse, a street to walk the truck down, and a retail park with the optician at the far end.",
 	"railyard": "A freight yard on a snowy morning. A train comes through the middle when the bell rings; the points send a wagon rolling.",
 }
+
+## A mode with a level of its own takes the WHERE box over: it shows that level and cannot be changed.
+func _lock_level() -> void:
+	var own := "delivery" if MENU_MODES[_mode.selected] == "payload" and Net.LEVELS.has("delivery") else ""
+	var last := _level.item_count - 1
+	var shown: bool = last >= 0 and str(_level.get_item_metadata(last)) == "delivery"
+	if own != "" and not shown:
+		_level_before = _level.selected
+		_level.add_item("THE DELIVERY")
+		_level.set_item_metadata(_level.item_count - 1, "delivery")
+		_level.select(_level.item_count - 1)
+	elif own == "" and shown:
+		_level.remove_item(last)
+		_level.select(clampi(_level_before, 0, _level.item_count - 1))
+	_level.disabled = own != ""
+	_rotate.disabled = own != ""
+	_show_level()
+
 
 func _show_level() -> void:
 	if _level.item_count == 0:

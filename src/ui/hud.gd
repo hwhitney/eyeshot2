@@ -56,7 +56,15 @@ var game: Node
 
 var _route_map: RouteMap
 var _lobby: PanelContainer
+var _clear_check: CheckButton
+var _side_tag: PanelContainer
+var _side_text: Label
+var _side_banner: PanelContainer
+var _side_banner_text: Label
+var _side_banner_left := 0.0
+var _side_shown := -1
 var _lobby_title: Label
+var _lobby_head: Label
 var _lobby_cols: Array[Dictionary] = []
 var _lobby_start: Button
 var _lobby_note: Label
@@ -210,7 +218,7 @@ class Overlay extends Control:
 class RouteMap extends Control:
 	const SIZE := Vector2(330, 172)
 	const VIOLET := Color("b79bff")
-	const AMBER := Color("ffb347")
+	const ORANGE := Color("ffb347")
 	var data: Dictionary = {}
 
 	func _process(_delta: float) -> void:
@@ -296,16 +304,20 @@ class RouteMap extends Control:
 			var label_at := Vector2(clampf(at.x - width * 0.5, 8.0, SIZE.x - width - 8.0), at.y + (18.0 if (i % 2 == 0 and at.y + 20.0 < SIZE.y - 34.0) else -10.0))
 			draw_string(font, label_at, stops[i][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 1, 1, 0.7))
 		# Your side, you, and the load on top.
+		for jack: Vector3 in data.get("jacks", []):
+			var spot: Vector2 = place.call(jack)
+			draw_rect(Rect2(spot - Vector2(3.5, 3.5), Vector2(7, 7)), Color(0, 0, 0, 0.8))
+			draw_rect(Rect2(spot - Vector2(2.5, 2.5), Vector2(5, 5)), Color("f5c518"))
 		for mate: Vector3 in data["mates"]:
 			draw_circle(place.call(mate), 3.0, Color(0, 0, 0, 0.7))
-			draw_circle(place.call(mate), 2.0, VIOLET if int(data["side"]) == 0 else AMBER)
+			draw_circle(place.call(mate), 2.0, VIOLET if int(data["side"]) == 0 else ORANGE)
 		var me: Vector2 = place.call(data["me"])
 		var nose := Vector2(-sin(float(data["yaw"])), -cos(float(data["yaw"])))
 		var arrow := PackedVector2Array([me + nose * 8.0, me - nose * 5.0 + nose.orthogonal() * 5.0, me - nose * 2.0, me - nose * 5.0 - nose.orthogonal() * 5.0])
 		draw_colored_polygon(arrow, Color.WHITE)
 		draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color(0, 0, 0, 0.85), 1.5, true)
 		var beat := 1.0 + 0.14 * sin(Time.get_ticks_msec() / 200.0)
-		var box_col: Color = AMBER if bool(data["block"]) else VIOLET
+		var box_col: Color = ORANGE if bool(data["block"]) else VIOLET
 		draw_rect(Rect2(cargo - Vector2(6.5, 6.5) * beat, Vector2(13, 13) * beat), Color(0, 0, 0, 0.85))
 		draw_rect(Rect2(cargo - Vector2(4.5, 4.5) * beat, Vector2(9, 9) * beat), box_col)
 		# What to do, in a line.
@@ -446,6 +458,26 @@ func _ready() -> void:
 	_timer.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
 	root.add_child(_timer)
 
+	# Which side you are on: a tag in the side's colour beside the clock, always; and a banner when the round begins.
+	_side_tag = PanelContainer.new()
+	_side_tag.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_side_tag.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_side_tag.position = Vector2(-230, 14)
+	_side_tag.visible = false
+	root.add_child(_side_tag)
+	_side_text = _label("", Color.WHITE, 18)
+	_side_tag.add_child(_side_text)
+	_side_banner = PanelContainer.new()
+	_side_banner.set_anchors_preset(Control.PRESET_CENTER)
+	_side_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_side_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_side_banner.position = Vector2(0, -150)
+	_side_banner.visible = false
+	root.add_child(_side_banner)
+	_side_banner_text = _label("", Color.WHITE, 40)
+	_side_banner_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_side_banner.add_child(_side_banner_text)
+
 	_build_lobby(root)
 
 	# Scoreboard (hold Tab) and round results share one panel
@@ -532,6 +564,13 @@ func _build_pause(root: Control) -> void:
 	full.add_theme_color_override("font_color", C_TEXT)
 	full.toggled.connect(func(on: bool) -> void: Prefs.put(&"fullscreen", on))
 	col.add_child(full)
+	var clear := CheckButton.new()
+	clear.text = "TEST MODE: CLEAR SIGHT (no blur, F10)"
+	clear.button_pressed = Prefs.clear_sight
+	clear.add_theme_color_override("font_color", C_TEXT)
+	clear.toggled.connect(func(on: bool) -> void: Prefs.put(&"clear_sight", on))
+	_clear_check = clear
+	col.add_child(clear)
 	col.add_child(_label(
 		"WASD move   SPACE jump (x2)   SHIFT sprint\nCTRL crouch / slide   Q squint   G drop aid\n"
 		+ "LMB attack   R reload   1 2 3 weapons\n\n"
@@ -550,6 +589,28 @@ func set_scope(amount: float) -> void:
 		(_scope.material as ShaderMaterial).set_shader_parameter("aspect", _scope.size.x / maxf(_scope.size.y, 1.0))
 
 
+func _side_box(color: Color, pad: int) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = color
+	sb.border_color = Color(1, 1, 1, 0.85)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(8)
+	sb.set_content_margin_all(pad)
+	sb.content_margin_left = pad * 2
+	sb.content_margin_right = pad * 2
+	return sb
+
+
+## The round has begun: say which side you are on, large, for a few seconds.
+func show_side(side: int, job: String) -> void:
+	_side_banner.add_theme_stylebox_override("panel", _side_box(Net.TEAM_COLORS[side].darkened(0.15), 12))
+	if job == "" and str(Net.settings.get("mode", "")) == "payload":
+		job = "\ndeliver the kiosk" if side == 0 else "\nstop the delivery"
+	_side_banner_text.text = "YOU ARE %s%s" % [Net.TEAM_NAMES[side], job.to_upper()]
+	_side_banner.visible = true
+	_side_banner_left = 4.5
+
+
 func show_notice(text: String) -> void:
 	_notice.text = text
 	_notice_box.visible = true
@@ -557,6 +618,7 @@ func show_notice(text: String) -> void:
 
 
 func set_pause_visible(value: bool) -> void:
+	_clear_check.set_pressed_no_signal(Prefs.clear_sight)
 	_pause.visible = value
 
 
@@ -643,6 +705,18 @@ func _process(delta: float) -> void:
 		if line != "":
 			_timer.text = "%d:%02d\n%s" % [left / 60, left % 60, line]
 	_timer.add_theme_color_override("font_color", C_BAD if left <= 30 else C_TEXT)
+	var my_side := Net.team_of(multiplayer.get_unique_id()) if not Net.outbreak() else -1
+	_side_tag.visible = my_side >= 0 and not game.in_lobby
+	if my_side >= 0 and my_side != _side_shown:
+		_side_shown = my_side
+		_side_tag.add_theme_stylebox_override("panel", _side_box(Net.TEAM_COLORS[my_side].darkened(0.15), 5))
+		_side_text.text = "TEAM %s" % Net.TEAM_NAMES[my_side]
+		if not game.in_lobby:
+			show_side(my_side, "")
+	if _side_banner_left > 0.0:
+		_side_banner_left -= delta
+		_side_banner.modulate.a = clampf(_side_banner_left / 0.6, 0.0, 1.0)
+		_side_banner.visible = _side_banner_left > 0.0 and not game.in_lobby
 	_lobby.visible = game.in_lobby and not game.paused
 	if _lobby.visible and _lobby_key != _lobby_state():
 		_fill_lobby()
@@ -658,7 +732,14 @@ func _process(delta: float) -> void:
 		_board.text = _board_text()
 
 	_health.text = ("HP %d   ARMOR %d" % [game.hp, game.armor]) if game.armor > 0 else "HP %d" % game.hp
-	if not game.exam.is_empty():
+	if game.exam.has("scan"):
+		if game.exam.has("rx"):
+			_prompt.text = "EYES MEASURED\n%s\nnow read the chart" % VisionState.rx_line(game.exam["rx"])
+		else:
+			var done := 1.0 - float(game.exam["scan_left"]) / maxf(float(game.exam["scan_s"]), 0.01)
+			var filled := roundi(done * 20.0)
+			_prompt.text = "EYE SCAN   look at the balloon and hold still\n%s" % ("█".repeat(filled) + "░".repeat(20 - filled))
+	elif not game.exam.is_empty():
 		var e: Dictionary = game.exam
 		_prompt.text = "VISION TEST   LINE %d OF 4   %s\ntype the letters on the kiosk   %s" % [
 			int(e["line"]) + 1, ["100/20", "80/20", "40/20", "20/20"][e["line"]],
@@ -668,6 +749,21 @@ func _process(delta: float) -> void:
 		var filled := roundi(game.clinic_progress * 20.0)
 		_prompt.text = "%s IN PROGRESS   %d%%\n%s\nstay on the pad   costs 10 HP" % [kind, roundi(game.clinic_progress * 100.0),
 			"█".repeat(filled) + "░".repeat(20 - filled)]
+	elif not game.kiosk_fix.is_empty():
+		var mended := 1.0 - float(game.kiosk_fix["left"]) / float(game.kiosk_fix["total"])
+		var bar := roundi(mended * 20.0)
+		var job := "ADJUSTING THE ANTENNA" if int(game.kiosk_faults.get(int(game.kiosk_fix["station"]), 0)) == 5 else "RESEATING THE HDMI CABLE"
+		_prompt.text = "%s\n%s\nstay at the kiosk" % [job, "█".repeat(bar) + "░".repeat(20 - bar)]
+	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) == 1:
+		_prompt.text = "E   OPEN THE KIOSK\nno signal: the HDMI cable has come out"
+	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) == 2:
+		_prompt.text = "E   RESEAT THE HDMI CABLE\nbetween the screen and the computer"
+	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) == 4:
+		_prompt.text = "E   ADJUST THE ANTENNA\nthe internet is too slow for a test"
+	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) == 6:
+		_prompt.text = "E   SWITCH TO LOW DATA MODE"
+	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) in [3, 5]:
+		_prompt.text = "SOMEONE IS FIXING THIS KIOSK"
 	elif game.near_station >= 0:
 		_prompt.text = "E   BEGIN VISION TEST\npass for full health and armor"
 	elif game.near_prop >= 0:
@@ -682,6 +778,8 @@ func _process(delta: float) -> void:
 	else:
 		_prompt.text = ""
 	_prompt_box.visible = _prompt.text != ""
+	if _prompt_box.visible and _notice_left <= 0.0:
+		_notice_box.visible = false        # the thing E does here matters more than the standing reminder
 	_health.add_theme_color_override("font_color", C_BAD if game.hp <= 6 else C_TEXT)
 	var stamina: float = game.local_player.stamina
 	_stamina.value = stamina
@@ -692,6 +790,8 @@ func _process(delta: float) -> void:
 		lines[0] = "20/10 VISION   %ds   nothing takes hold" % ceili(game.clarity_left)
 	if game.vision.aid == &"contacts" and game.vision.wear_left <= 0.0 and game.alive:
 		show_notice("CORNEAL HYPOXIA — PRESS G TO REMOVE CONTACTS")
+	elif Prefs.clear_sight and _notice_left <= 0.0:
+		_notice_box.visible = false         # test mode: no "find glasses" nagging
 	elif game.vision.aid == &"" and not game.vision.corrected and game.alive and _notice_left <= 0.0 and Net.twist() == "bare":
 		show_notice("BARE EYES — NO GLASSES OR CONTACTS THIS GAME. HOLD SQUINT, OR FIND THE SURGERY PAD")
 	elif game.vision.aid == &"" and not game.vision.corrected and game.alive and _notice_left <= 0.0:
@@ -743,6 +843,8 @@ func _process(delta: float) -> void:
 		_notice_left -= delta
 		if _notice_left <= 0.0:
 			_notice_box.visible = false
+	if not game.exam.is_empty() or not game.kiosk_fix.is_empty():
+		_notice_box.visible = false         # at the kiosk: only the kiosk's own prompt
 
 	if _death_box.visible:
 		_death_left = maxf(0.0, _death_left - delta)
@@ -781,7 +883,8 @@ func _build_lobby(root: Control) -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 12)
 	_lobby.add_child(col)
-	col.add_child(_label("PICK SIDES", C_CYAN, 13))
+	_lobby_head = _label("PICK SIDES", C_CYAN, 13)
+	col.add_child(_lobby_head)
 	_lobby_title = _label("", C_TEXT, 26)
 	col.add_child(_lobby_title)
 	var row := HBoxContainer.new()
@@ -803,7 +906,7 @@ func _build_lobby(root: Control) -> void:
 		box.add_child(list)
 		var join := _button("JOIN %s" % Net.TEAM_NAMES[side], func() -> void: game.lobby_side(multiplayer.get_unique_id(), side))
 		box.add_child(join)
-		_lobby_cols.append({"head": head, "role": role, "list": list, "join": join})
+		_lobby_cols.append({"head": head, "role": role, "list": list, "join": join, "box": box})
 	_lobby_start = _button("START THE ROUND", func() -> void: game.lobby_start())
 	_lobby_start.custom_minimum_size = Vector2(0, 52)
 	col.add_child(_lobby_start)
@@ -827,7 +930,10 @@ func _fill_lobby() -> void:
 	var me := multiplayer.get_unique_id()
 	var host := multiplayer.is_server()
 	var payload := str(Net.settings.get("mode", "")) == "payload"
-	_lobby_title.text = "KIOSK RUN  ·  THE DELIVERY" if payload else "TEAMS"
+	var mode := str(Net.settings.get("mode", "solo"))
+	var sides := Net.teams_on() and not Net.outbreak()
+	_lobby_head.text = "PICK SIDES" if sides else "LOBBY"
+	_lobby_title.text = "KIOSK RUN  ·  THE DELIVERY" if payload else {"solo": "EVERYONE FOR THEMSELVES", "teams": "TEAMS", "outbreak": "OUTBREAK"}.get(mode, mode.to_upper())
 	var roles := ["delivers the kiosk: pallet jack, truck, shop, unpack, test" if payload else "", "stops the delivery until the clock runs out" if payload else ""]
 	for side in 2:
 		var c: Dictionary = _lobby_cols[side]
@@ -840,12 +946,12 @@ func _fill_lobby() -> void:
 				return a > 0                 # people first, then robots
 			return a < b if a > 0 else a > b)
 		for id: int in ids:
-			if Net.team_of(id) != side:
+			if (sides and Net.team_of(id) != side) or (not sides and side == 1):
 				continue
 			count += 1
 			var robot := id < 0
 			var text := "%s%s%s" % [Net.players[id]["name"], "  (robot)" if robot else "", "  (you)" if id == me else ("  (host)" if id == 1 else "")]
-			if host and id != me:
+			if host and id != me and sides:
 				# The host moves anyone with a click.
 				var b := Button.new()
 				b.text = text + ("   >" if side == 0 else "")
@@ -860,13 +966,16 @@ func _fill_lobby() -> void:
 				c["list"].add_child(b)
 			else:
 				c["list"].add_child(_label(text, Color.WHITE if id == me else (C_DIM if robot else C_TEXT), 17))
-		c["head"].text = "%s  ·  %d" % [Net.TEAM_NAMES[side], count]
+		c["head"].text = "%s  ·  %d" % [Net.TEAM_NAMES[side], count] if sides else "IN THE GAME  ·  %d" % count
+		c["head"].add_theme_color_override("font_color", Net.TEAM_COLORS[side].lightened(0.35) if sides else C_TEXT)
+		c["box"].visible = sides or side == 0
+		c["join"].visible = sides
 		c["role"].text = roles[side]
 		c["role"].visible = payload
 		c["join"].disabled = Net.team_of(me) == side
 		c["join"].text = ("YOU ARE %s" if Net.team_of(me) == side else "JOIN %s") % Net.TEAM_NAMES[side]
 	_lobby_start.visible = host
-	_lobby_note.text = "Click a name to move it across. Robots even the sides out when you start." if host else "Waiting for the host to start the round."
+	_lobby_note.text = ("Click a name to move it across. Robots even the sides out when you start." if sides else "Start when everyone is in.") if host else "Waiting for the host to start the round."
 
 
 func _board_text() -> String:

@@ -100,7 +100,7 @@ func _initialize() -> void:
 				reach[side] = maxf(reach[side], nearest)
 		_report("stage %d has eyewear by both sides' spawns, two guns or more, and health" % stage,
 			reach[0] < 14.0 and reach[1] < 14.0 and int(has.get("gun", 0)) >= 2 and int(has.get("health", 0)) >= 1,
-			"eyewear within %.0f m of every violet spawn and %.0f m of every amber one; %s" % [reach[0], reach[1], has])
+			"eyewear within %.0f m of every violet spawn and %.0f m of every orange one; %s" % [reach[0], reach[1], has])
 
 	# 4. The route: three lines on the floor, each starting where the last ended.
 	var route: Array = level.payload_route()
@@ -253,37 +253,37 @@ func _initialize() -> void:
 		and install.basis.is_equal_approx(install.basis.orthonormalized()) and absf(install.origin.y) < 0.01 and front.is_empty() and not behind.is_empty()
 		and kinds.get("prk", 0) == 1 and kinds.get("lasik", 0) == 1, "%s; stations %s" % [install.origin, kinds])
 
-	# 9. Spawns: five or more for each side at each stage, violet by the cargo, amber well down the route and out of violet's sight.
+	# 9. Spawns: five or more for each side at each stage, violet by the cargo, orange well down the route and out of violet's sight.
 	var cargo: Array[Vector3] = [h1[0], dr[0], h2[0]]
 	var lines: Array[PackedVector3Array] = [h1 + dr, dr + h2, h2]
 	for group in 3:
 		var violet: Array[Transform3D] = level.payload_spawns(0, group)
-		var amber: Array[Transform3D] = level.payload_spawns(1, group)
+		var orange: Array[Transform3D] = level.payload_spawns(1, group)
 		var v_far := 0.0
 		for x: Transform3D in violet:
 			v_far = maxf(v_far, x.origin.distance_to(cargo[group]))
 		var a_min := 999.0
 		var a_max := 0.0
-		for x: Transform3D in amber:
+		for x: Transform3D in orange:
 			var along := _along(lines[group], x.origin)
 			a_min = minf(a_min, along)
 			a_max = maxf(a_max, along)
 		var seen := 0
 		for v: Transform3D in violet:
-			for a: Transform3D in amber:
+			for a: Transform3D in orange:
 				if _ray(v.origin + Vector3(0, 1.6, 0), a.origin + Vector3(0, 1.6, 0)).is_empty():
 					seen += 1
 		var facing := 0
 		for x: Transform3D in violet:
 			if (-x.basis.z).dot((_point_along(lines[group], 15.0) - x.origin).normalized()) > 0.0:
 				facing += 1
-		for x: Transform3D in amber:
+		for x: Transform3D in orange:
 			if (-x.basis.z).dot((_nearest(lines[group], x.origin) - x.origin).normalized()) > -0.3 or (-x.basis.z).dot((cargo[group] - x.origin).normalized()) > 0.0:
 				facing += 1
-		_report("stage %d: five or more spawns a side, violet by the cargo, amber 30 to 45 m down the route and out of sight" % group,
-			violet.size() >= 5 and amber.size() >= 5 and v_far < 16.0 and a_min >= 28.0 and a_max <= 47.0 and seen == 0 and facing == violet.size() + amber.size(),
-			"%d violet within %.0f m of the cargo; %d amber %.0f to %.0f m along; %d sight lines open; %d of %d face the action" % [violet.size(), v_far, amber.size(),
-				a_min, a_max, seen, facing, violet.size() + amber.size()])
+		_report("stage %d: five or more spawns a side, violet by the cargo, orange 30 to 45 m down the route and out of sight" % group,
+			violet.size() >= 5 and orange.size() >= 5 and v_far < 16.0 and a_min >= 28.0 and a_max <= 47.0 and seen == 0 and facing == violet.size() + orange.size(),
+			"%d violet within %.0f m of the cargo; %d orange %.0f to %.0f m along; %d sight lines open; %d of %d face the action" % [violet.size(), v_far, orange.size(),
+				a_min, a_max, seen, facing, violet.size() + orange.size()])
 	_report("spawn_points() gives all of them", level.spawn_points().size() >= 30, "%d" % level.spawn_points().size())
 
 	# 10. The crate: a pallet, four sides and a lid, each its own node hinged where it should be.
@@ -367,7 +367,7 @@ func _initialize() -> void:
 				var path := NavigationServer3D.map_get_path(map, from_all[0].origin, goal.origin, true)
 				if path.size() < 2 or path[path.size() - 1].distance_to(goal.origin) > 1.5:
 					lost.append("%s (%.1f m short)" % [goal.origin.snapped(Vector3.ONE * 0.1), path[path.size() - 1].distance_to(goal.origin) if path.size() > 0 else -1.0])
-			_report("a robot can walk from %s's stage %d spawns to %s and to the install bay" % ["violet" if side == 0 else "amber", group,
+			_report("a robot can walk from %s's stage %d spawns to %s and to the install bay" % ["violet" if side == 0 else "orange", group,
 				"every stage %d spawn" % (group + 1) if group < 2 else "the shop"], lost.is_empty(), ", ".join(lost))
 	var start: Vector3 = level.payload_spawns(0, 0)[0].origin
 	var lost: PackedStringArray = []

@@ -102,6 +102,28 @@ func take_sub(who: String) -> int:
 	return team
 
 
+## A robot that is being carried (at the wheel of the truck): it is where it is put, and does not walk.
+func pin(id: int, pos: Vector3) -> void:
+	for b: Dictionary in bots:
+		if b["id"] == id:
+			b["pos"] = pos
+			b["path"] = PackedVector3Array()
+			b["path_i"] = 0
+			server.last[id]["pos"] = pos
+
+
+## The round has begun and the server has put everyone where their side starts: take those places.
+func resync() -> void:
+	for b: Dictionary in bots:
+		if server.last.has(b["id"]):
+			b["pos"] = server.last[b["id"]]["pos"]
+			b["yaw"] = server.last[b["id"]]["yaw"]
+			b["path"] = PackedVector3Array()
+			b["path_i"] = 0
+			b["repath_at"] = 0.0
+			b["target"] = 0
+
+
 ## Before a round: robots change sides until the two are within one of each other.
 func even_sides() -> void:
 	if not Net.teams_on() or Net.outbreak():

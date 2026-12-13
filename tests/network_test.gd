@@ -87,7 +87,7 @@ func _init() -> void:
 	OS.kill(server_pid)
 
 	# Vision aids are server-run pickups. Contacts on a short wear time must kill.
-	var aid_server := OS.create_process(exe, base + ["--server", "--port=%d" % (PORT + 2), "--contacts-wear=1.5", "--surgery-scale=0.2", "--pink-after=2", "--pink-damage=0"])
+	var aid_server := OS.create_process(exe, base + ["--server", "--port=%d" % (PORT + 2), "--contacts-wear=1.5", "--surgery-scale=0.2", "--scan-ms=250", "--hdmi-fault=0", "--pink-after=2", "--pink-damage=0"])
 	OS.delay_msec(2000)
 	var aid_addr := "--join=127.0.0.1:%d" % (PORT + 2)
 	fails += _case("reading all four exam lines grants armor", exe, base + [aid_addr, "--expect=exam-pass", "--auto-exam=right", "--at=-9,0.1,-12,0,0"])
@@ -98,7 +98,7 @@ func _init() -> void:
 	fails += _case("over-worn contacts cause fatal hypoxia", exe, base + [aid_addr, "--expect=hypoxia", "--at=8,0.1,10,0,0"])
 	OS.kill(aid_server)
 	# Teams: whoever joins goes to the smaller side, VIOLET first. With one VIOLET
-	# player standing there, the next to join is AMBER and can hurt them; with one
+	# player standing there, the next to join is ORANGE and can hurt them; with one
 	# on each side, the next is VIOLET again and cannot.
 	var team_server := OS.create_process(exe, base + ["--server", "--teams", "--port=%d" % (PORT + 5)])
 	OS.delay_msec(2000)
@@ -132,6 +132,16 @@ func _init() -> void:
 		fails += _case(obj_mode[1], exe, base + ["--solo", "--port=%d" % obj_port, "--mode=%s" % obj_mode[0], "--bots=6", "--bot-tier=medium", "--level=warehouse", "--probe=objective"])
 		obj_port += 1
 	fails += _case("THE DELIVERY: robots take the kiosk from packing bench to optician", exe, base + ["--solo", "--port=%d" % (PORT + 46), "--mode=payload", "--bots=5", "--bot-tier=medium", "--level=delivery", "--probe=delivery", "--walkover", "--probe-seconds=300"])
+	# The kiosk's blue screen: open it, reseat the HDMI lead, then it tests as usual.
+	var fault_server := OS.create_process(exe, base + ["--server", "--port=%d" % (PORT + 48), "--hdmi-fault=1", "--hdmi-fix-ms=500", "--scan-ms=250"])
+	OS.delay_msec(2500)
+	fails += _case("a kiosk with no signal is opened, its HDMI lead reseated, then the test passes", exe, base + ["--join=127.0.0.1:%d" % (PORT + 48), "--expect=exam-pass", "--auto-exam=right", "--at=-9,0.1,-12,0,0"])
+	OS.kill(fault_server)
+	var slow_server := OS.create_process(exe, base + ["--server", "--port=%d" % (PORT + 49), "--hdmi-fault=0", "--net-fault=1", "--hdmi-fix-ms=500", "--scan-ms=250"])
+	OS.delay_msec(2500)
+	fails += _case("a kiosk with slow internet: antenna adjusted, low data mode, then the test passes", exe, base + ["--join=127.0.0.1:%d" % (PORT + 49), "--expect=exam-pass", "--auto-exam=right", "--at=-9,0.1,-12,0,0"])
+	OS.kill(slow_server)
+	fails += _case("a person drives the truck from the cab", exe, base + ["--solo", "--port=%d" % (PORT + 47), "--mode=payload", "--bots=0", "--level=delivery", "--payload-stage=2,10", "--probe=drive"])
 	# The lobby, and people coming and going.
 	var play := ["--mode=payload", "--level=delivery", "--bots=4"]
 	fails += _case("the lobby: nobody plays until the host starts; robots even the sides", exe, base + ["--solo", "--port=%d" % (PORT + 50), "--lobby", "--probe=lobby"] + play)

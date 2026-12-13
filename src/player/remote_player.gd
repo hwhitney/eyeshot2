@@ -55,6 +55,12 @@ func _ready() -> void:
 	add_child(_label)
 
 
+## The name over the head, in the side's colour (white when there are no sides).
+func set_tag_color(color: Color) -> void:
+	if _label != null:
+		_label.modulate = color
+
+
 func apply_state(pos: Vector3, yaw: float, pitch: float, state_flags: int) -> void:
 	var now := Time.get_ticks_msec()
 	if _has_state:

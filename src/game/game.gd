@@ -79,6 +79,8 @@ var alive := true
 var stations: Array[Dictionary] = []
 ## The station the local player could use right now, or -1.
 var near_station := -1
+var kiosk_faults: Dictionary = {}     ## station -> 1 blue screen, 2 opened up, 3 being mended
+var kiosk_fix: Dictionary = {}        ## ours, while we push the lead in: {station, left, total}
 ## Usable things in the level (see Level.props) and the one we could use now, or -1.
 var props: Array = []
 var near_prop := -1
@@ -369,7 +371,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		set_paused(not paused)
 		return
 	# Exam answers: letters are typed while the player stays free to move.
-	if not exam.is_empty() and event is InputEventKey and event.pressed and not event.echo and not paused:
+	if not exam.is_empty() and not exam.has("scan") and event is InputEventKey and event.pressed and not event.echo and not paused:
 		var letter := char(event.unicode).to_upper() if event.unicode > 0 else ""
 		if letter.length() == 1 and MatchServer.EXAM_LETTERS.contains(letter):
 			_send_exam_key(letter)
@@ -377,6 +379,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	# DEBUG: inflict conditions on yourself to judge how they look.
 	if event is InputEventKey and event.pressed and not event.echo and not paused:
 		match event.physical_keycode:
+			KEY_F10:
+				Prefs.put(&"clear_sight", not Prefs.clear_sight)
+				hud.show_notice("TEST MODE: CLEAR SIGHT %s   (F10)" % ("ON" if Prefs.clear_sight else "OFF"))
 			KEY_F1: vision.corrected = not vision.corrected
 			KEY_F2: vision.hit(&"myopia")
 			KEY_F3: vision.hit(&"astigmatism")
@@ -467,7 +472,10 @@ func _update_stations(delta: float, playing: bool) -> void:
 		pass
 	else:
 		for i in stations.size():
-			if stations[i]["kind"] == &"kiosk" and local_player.global_position.distance_to(stations[i]["xform"].origin) < MatchServer.EXAM_RANGE:
+			var shown: bool = not is_instance_valid(stations[i].get("node")) or (stations[i]["node"] as Node3D).visible
+			if objective_view != null and not objective_view.station_open(i):
+				shown = false        # the kiosk being delivered: still in its crate, or not ours to test
+			if shown and stations[i]["kind"] == &"kiosk" and local_player.global_position.distance_to(stations[i]["xform"].origin) < MatchServer.EXAM_RANGE:
 				near_station = i
 	# A gun on the floor whose slot we have already filled: E swaps.
 	swap_offer = &""
@@ -524,7 +532,11 @@ func _update_stations(delta: float, playing: bool) -> void:
 			server.request_interact(1, near_station)
 		else:
 			_interact_request.rpc_id(1, near_station)
-	if (_auto_exam == "right" or _auto_exam == "wrong") and not exam.is_empty():   # "hold" just starts one
+	if not kiosk_fix.is_empty():
+		kiosk_fix["left"] = maxf(0.0, float(kiosk_fix["left"]) - delta)
+	if exam.has("scan"):
+		exam["scan_left"] = maxf(0.0, float(exam["scan_left"]) - delta)
+	if (_auto_exam == "right" or _auto_exam == "wrong") and not exam.is_empty() and not exam.has("scan"):   # "hold" just starts one
 		_auto_exam_clock += delta
 		if _auto_exam_clock > 0.15:
 			_auto_exam_clock = 0.0
@@ -884,10 +896,13 @@ func _sync_remotes() -> void:
 		# Until cosmetics exist, everyone gets a readable colour from the 12 free ones.
 		r.body.body_color = Net.team_colors()[Net.team_of(id)] if Net.team_of(id) >= 0 else BODY_COLORS[absi(id) % BODY_COLORS.size()]
 		_remotes[id] = r
-	if Net.outbreak():
-		for id: int in _remotes:          # sides change in the middle of a round here
+	if Net.teams_on():
+		for id: int in _remotes:          # sides change in the lobby, and in the middle of an outbreak
 			if Net.players.has(id) and Net.team_of(id) >= 0:
 				_remotes[id].body.body_color = Net.team_colors()[Net.team_of(id)]
+				_remotes[id].set_tag_color(Net.team_colors()[Net.team_of(id)].lightened(0.45))
+		if viewmodel != null and Net.team_of(me) >= 0:
+			viewmodel.set_body_color(Net.team_colors()[Net.team_of(me)])      # your own arms wear your side's colour
 	for id: int in _remotes.keys():
 		if not Net.players.has(id):
 			_remotes[id].queue_free()
@@ -1076,6 +1091,13 @@ func _ev_round(phase: int, seconds: float, data: Dictionary) -> void:
 		if _death_cam != null and _death_cam.current:
 			_end_death_cam()
 		return
+	if phase == 0 and Net.teams_on() and not Net.outbreak() and hud != null:
+		var side := Net.team_of(multiplayer.get_unique_id())
+		if side >= 0:
+			var job := ""
+			if str(Net.settings.get("mode", "")) == "payload":
+				job = "\ndeliver the kiosk" if side == 0 else "\nstop the delivery"
+			hud.show_side(side, job)
 	if phase == 0:
 		_streaks.clear()
 		_first_called = false
@@ -1256,6 +1278,57 @@ func _ev_clinic(station: int, fraction: float) -> void:
 
 
 ## outcome 0 = a line to read, 1 passed, 2 failed, 3 cancelled. Sent only to the examinee.
+## A kiosk's picture has gone (see MatchServer.faults). state 0: mended, 1: blue screen, 2: opened up
+## with the HDMI lead hanging out, 3: `who` is pushing it back in, for `seconds`.
+@rpc("authority", "call_remote", "reliable")
+func _ev_kiosk(station: int, state: int, who: int, seconds: float) -> void:
+	if station < 0 or station >= stations.size():
+		return
+	kiosk_faults[station] = state
+	if state == 0:
+		kiosk_faults.erase(station)
+	kiosk_fix = {}
+	if (state == 3 or state == 5) and who == multiplayer.get_unique_id():
+		kiosk_fix = {"station": station, "left": seconds, "total": maxf(seconds, 0.01)}
+	var kiosk: Node3D = stations[station].get("node")
+	if kiosk != null and kiosk.has_method(&"set_signal"):
+		kiosk.set_signal(state == 0 or state >= 4)
+		kiosk.set_door(state == 2 or state == 3)
+		kiosk.set_cable(state == 0 or state >= 4)
+		kiosk.set_net(0 if state < 4 else (2 if state == 6 else 1))
+	var at: Vector3 = stations[station]["xform"].origin + Vector3(0, 1.2, 0)
+	if state == 1:
+		Sfx.play(&"exam_fail", at, -6.0)
+		if who == multiplayer.get_unique_id():
+			hud.show_notice("NO SIGNAL   open the kiosk and reseat the HDMI cable")
+	elif state == 4 and who == multiplayer.get_unique_id() and kiosk_faults.get(station, 0) == 4:
+		Sfx.play(&"exam_fail", at, -6.0)
+		hud.show_notice("INTERNET TOO SLOW   adjust the antenna, then low data mode")
+	elif state == 0:
+		Sfx.play(&"exam_pass", at, -6.0)
+		if who == multiplayer.get_unique_id():
+			hud.show_notice("THE KIOSK IS BACK   start the test")
+
+
+## The kiosk's eye scanner. step 0: it starts (seconds long); step 1: it has measured these eyes.
+@rpc("authority", "call_remote", "reliable")
+func _ev_scan(step: int, station: int, rx: Array, seconds: float) -> void:
+	if local_player == null:
+		return
+	var kiosk: Node3D = stations[station].get("node")
+	if step == 0:
+		exam = {"station": station, "scan": true, "scan_left": seconds, "scan_s": seconds}
+		Sfx.play(&"exam_letter")
+		if kiosk != null:
+			kiosk.show_scan(rx, seconds)
+	else:
+		exam = {"station": station, "scan": true, "scan_left": 0.0, "scan_s": 1.0, "rx": rx}
+		Sfx.play(&"exam_pass", Vector3.INF, -8.0)
+		if kiosk != null:
+			kiosk.show_reading(rx)
+		hud.show_notice("EYES MEASURED   %s" % VisionState.rx_line(rx))
+
+
 @rpc("authority", "call_remote", "reliable")
 func _ev_exam(outcome: int, station: int, line: int, idx: int, text: String) -> void:
 	if local_player == null:

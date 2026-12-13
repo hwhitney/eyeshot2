@@ -195,6 +195,10 @@ func squint_amount() -> float:
 
 
 func _process(delta: float) -> void:
+	# Test mode (pause menu, or F10): none of the eye is drawn at all.
+	for child in get_children():
+		if child is ColorRect:
+			child.visible = not Prefs.clear_sight
 	if state == null:
 		return
 	_clock += delta

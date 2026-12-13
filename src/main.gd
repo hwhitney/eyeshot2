@@ -42,6 +42,7 @@ func _ready() -> void:
 	if _args.get("mode", "") in ["solo", "teams", "outbreak", "ctf", "hill", "payload", "stations", "specs"]:
 		Net.settings["mode"] = str(_args["mode"])
 	Net.settings["lobby"] = _args.has("lobby")
+	Net.settings["friendly_fire"] = _args.has("friendly-fire")
 	Net.settings["bot_tier"] = str(_args.get("bot-tier", Net.settings["bot_tier"]))
 	Net.settings["round_seconds"] = float(_args.get("round-seconds", Net.settings["round_seconds"]))
 	if _args.has("playtest"):
@@ -275,7 +276,7 @@ func _process(_delta: float) -> void:
 			_game.lobby_side(1, 1)
 			for id: int in Net.players:
 				if id < 0:
-					_game.lobby_side(id, 1)        # every robot to amber: start must even this out
+					_game.lobby_side(id, 1)        # every robot to orange: start must even this out
 			var lopsided := [0, 0]
 			for id: int in Net.players:
 				lopsided[Net.team_of(id)] += 1
@@ -324,6 +325,24 @@ func _process(_delta: float) -> void:
 					print("AUTOTEST subs: %s came back on side %d (was %d); %d robots (was %d)" % [_subs_name, back_side, _subs_side, robots, _subs_robots])
 					_args.erase("probe")
 					_finish(back_side == _subs_side and robots == _subs_robots)
+	if _game != null and _args.get("probe", "") == "drive" and _game.server != null and _game.server.objectives != null and _game.local_player != null:
+		# A person drives the truck: E at the cab door, and the truck goes with them in it; then they get out,
+		# stand on the deck, and are carried along when a robot drives.
+		var obj: RefCounted = _game.server.objectives
+		var now := Time.get_ticks_msec()
+		if obj.stage == obj.DRIVE and _probe_msec == 0:
+			_probe_msec = now
+			_probe_from = Vector3(obj._m, 0, 0)
+			_game.local_player.place(obj.cab_door() + Vector3(0, 0.1, 0))
+		elif _probe_msec > 0 and _subs_step == 0 and now - _probe_msec > 1500:
+			obj.use(1)
+			_subs_step = 1
+		elif _subs_step == 1 and now - _probe_msec > 7500:
+			var gone: float = obj._m - _probe_from.x
+			var off: float = _game.local_player.global_position.distance_to(obj.cab_seat())
+			print("AUTOTEST drive: driver %d, truck went %.1f m in 6 s, we are %.2f m from the seat" % [obj._hauler, gone, off])
+			_args.erase("probe")
+			_finish(obj._hauler == 1 and gone > 12.0 and off < 1.0)
 	if _game != null and _args.get("probe", "") == "delivery" and _game.server != null and _game.server.objectives != null:
 		# The whole delivery with robots only. With --walkover every robot is violet, so nothing
 		# but the road itself can stop the kiosk: it must end up installed.

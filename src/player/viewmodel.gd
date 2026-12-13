@@ -50,6 +50,12 @@ var _bob := 0.0
 var _swap := 1.0                  # 0 = weapon just raised, 1 = settled
 
 
+func set_body_color(value: Color) -> void:
+	body_color = value
+	if _mats.has("body"):
+		_mats["body"].set_shader_parameter("albedo", value)
+
+
 func _ready() -> void:
 	_mats = ToonKit.standard(body_color)
 	_rig = Node3D.new()

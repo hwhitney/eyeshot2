@@ -25,9 +25,14 @@ var _studs: MultiMeshInstance3D
 var _studs_for := 0
 var _routes: Array = []
 var _m_show := 0.0
+var _loose: Array[Node3D] = []         # the pallet jacks standing about the level, or in somebody's hand
+var _jack_roll := 0.0
 var _got_at := 0.0
 var _stage_seen := -1
 var _install: Node3D
+var _driving := false
+var _riding := false
+var _truck_was := Transform3D.IDENTITY
 var _charts: Array[Node3D] = []
 var _chart_mats: Array = []
 var _pair: Node3D
@@ -48,6 +53,7 @@ func apply(state: Dictionary) -> void:
 		_hill = null
 		_cart = null
 		_studs = null
+		_loose = []
 		_routes = []
 		_install = null
 		_stage_seen = -1
@@ -378,6 +384,9 @@ func _process(delta: float) -> void:
 			_m_show = aim_m if absf(aim_m - _m_show) > 3.0 else lerpf(_m_show, aim_m, minf(1.0, delta * 10.0))
 			var jack: Node3D = _cart.get_node("Jack")
 			var cargo: Node3D = _cart.get_node("Load")
+			_show_jacks(delta)
+			var docked: bool = int(st.get("docked", -2)) != -1
+			_pose_jack(jack.get_child(0), int(st["hauler"]) != 0 and stage in [Objectives.HAUL_1, Objectives.HAUL_2], float(st["speed"]), delta, 0.075)
 			var line: PackedVector3Array = _routes[0] if not full else _routes[0 if stage <= Objectives.LOAD else (1 if stage <= Objectives.UNLOAD else 2)]
 			if full:
 				# the truck, wherever the journey has it
@@ -414,8 +423,8 @@ func _process(delta: float) -> void:
 						var home: Transform3D = game.level.payload_install()
 						_cart.global_position = home.origin
 						_cart.rotation.y = home.basis.get_euler().y
-				jack.visible = stage <= Objectives.HAUL_2
-				cargo.position.y = 0.16 if jack.visible else 0.0
+				jack.visible = stage <= Objectives.HAUL_2 and docked
+				cargo.position.y = move_toward(cargo.position.y, 0.16 if jack.visible else 0.0, delta * 0.25)
 				# unpacking: the lid goes, then the four sides fall away, and the kiosk stands there
 				var open := float(st["unpack"]) if stage == Objectives.UNPACK else (1.0 if stage > Objectives.UNPACK else 0.0)
 				var crate: Node3D = cargo.get_node_or_null("Crate")
@@ -438,6 +447,7 @@ func _process(delta: float) -> void:
 			else:
 				_cart.global_position = Objectives.along(line, _m_show)
 				_cart.rotation.y = lerp_angle(_cart.rotation.y, Objectives.heading(line, _m_show), minf(1.0, delta * 5.0))
+			_drive(me, stage, delta)
 			var blocked := int(st["block"]) > 0
 			var hauled := int(st["hauler"]) != 0 or float(st["speed"]) > 0.05
 			_tint(_cart.get_meta("mats"), Net.TEAM_COLORS[1] if blocked else (Net.TEAM_COLORS[0] if hauled else NEUTRAL))
@@ -445,6 +455,8 @@ func _process(delta: float) -> void:
 			var cart: Vector3 = _cart.global_position
 			if int(st["hauler"]) == me and game.local_player != null and stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 				game.local_player.speed_scale = minf(game.local_player.speed_scale, 0.42)
+			elif _my_jack() >= 0 and game.local_player != null:
+				game.local_player.speed_scale = minf(game.local_player.speed_scale, 0.8)
 			if side == 0 and Vector2(at.x - cart.x, at.z - cart.z).length() < 6.0:
 				clear = true
 			game.round_left = float(st.get("left", game.round_left))
@@ -513,8 +525,18 @@ func hud_text() -> String:
 			var stage := int(st["stage"])
 			var word: String = Objectives.STAGE_NAMES[stage] if st.get("full", false) else "DELIVER THE KIOSK"
 			var doing := ""
-			if int(st["block"]) > 0:
-				doing = "BLOCKED: amber is on it"
+			if float(st["speed"]) < -0.05:
+				doing = "ORANGE IS PUSHING IT BACK"
+			elif int(st["block"]) > 0:
+				doing = "BLOCKED: orange is %s" % ("in the road" if stage == Objectives.DRIVE else "on it")
+			elif stage == Objectives.DRIVE:
+				var driver := int(st["hauler"])
+				doing = "nobody is driving the truck" if driver == 0 else ("YOU are driving" if driver == me else "%s is driving" % (str(Net.players[driver]["name"]) if Net.players.has(driver) else "someone"))
+			elif stage in [Objectives.HAUL_1, Objectives.HAUL_2] and int(st.get("docked", -2)) == -1:
+				if side == 0:
+					doing = "walk your pallet jack up to the crate" if _my_jack() >= 0 else "NO PALLET JACK UNDER IT: fetch one"
+				else:
+					doing = "it has no pallet jack: keep them from bringing one"
 			elif stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 				var who := int(st["hauler"])
 				doing = "nobody has the pallet jack" if who == 0 else ("YOU are pulling it" if who == me else "%s is pulling it" % (str(Net.players[who]["name"]) if Net.players.has(who) else "someone"))
@@ -545,15 +567,169 @@ func hud_text() -> String:
 	return ""
 
 
+## False for the kiosk that is being delivered until it is out of its crate and it is ours to test.
+func station_open(index: int) -> bool:
+	if _mode != "payload" or st.is_empty() or not st.get("full", false) or not is_instance_valid(_install):
+		return true
+	if game.stations[index].get("node") != _install:
+		return true
+	return int(st["stage"]) == Objectives.TEST and Net.team_of(multiplayer.get_unique_id()) == 0
+
+
+## The truck on the road. Whoever is at the wheel sits in the cab and goes with it; anyone standing
+## on the truck (the deck, the tail lift) is carried along, so it can be ridden and shot from.
+func _drive(me: int, stage: int, delta: float) -> void:
+	var player: CharacterBody3D = game.local_player
+	if player == null or not st.get("full", false):
+		return
+	var truck: Node3D = game.level.payload_truck()
+	var body: PhysicsBody3D = truck.get_node_or_null("Body")
+	var driving: bool = stage == Objectives.DRIVE and int(st["hauler"]) == me and game.alive
+	if driving != _driving:
+		_driving = driving
+		if body != null:
+			if driving:
+				player.add_collision_exception_with(body)
+			else:
+				player.remove_collision_exception_with(body)
+		if not driving:
+			player.place(truck.global_transform * Objectives.CAB_DOOR + Vector3(0.0, 0.1, 0.0))      # out by the door
+	if driving:
+		player.global_position = truck.global_transform * Objectives.CAB_SEAT
+		player.velocity = Vector3.ZERO
+		player.ride = Vector3.ZERO
+		game.local_player.speed_scale = 0.0
+	elif game._ride_node == null:
+		# Standing on it: inside its footprint, feet above the road.
+		var local: Vector3 = _truck_was.affine_inverse() * player.global_position
+		var aboard: bool = absf(local.x) < 1.45 and local.z < 0.95 and local.z > -9.0 and local.y > 0.6 and player.is_on_floor()
+		if aboard and delta > 0.0:
+			var carried: Vector3 = truck.global_transform * local
+			player.ride = (carried - player.global_position) / delta
+			player.ride.y = 0.0
+			_riding = true
+		elif _riding:
+			player.ride = Vector3.ZERO
+			_riding = false
+	_truck_was = truck.global_transform
+
+
 ## What E would do at the objective right now, or "" (the pallet jack's handle, the crate to unpack).
+## The jacks about the level. One in a hand is worked out here from where that hand is, every frame,
+## the same way the server does it, so it rolls behind them without a hitch.
+func _show_jacks(delta: float) -> void:
+	var list: Array = st.get("jacks", [])
+	while _loose.size() < list.size():
+		var node: Node3D = JackModel.instantiate()
+		add_child(node)
+		node.set_meta("fresh", true)
+		_loose.append(node)
+	var docked := int(st.get("docked", -2))
+	for i in _loose.size():
+		var node := _loose[i]
+		node.visible = i < list.size() and i != docked
+		if not node.visible:
+			node.set_meta("fresh", true)
+			continue
+		var was := node.global_position
+		var holder := int(list[i][2])
+		var hand: Node3D = null
+		if holder == multiplayer.get_unique_id():
+			hand = game.local_player
+		elif holder != 0 and game._remotes.has(holder) and is_instance_valid(game._remotes[holder]):
+			hand = game._remotes[holder]
+		if node.get_meta("fresh", false):
+			node.global_position = list[i][0]
+			node.rotation.y = float(list[i][1])
+			node.set_meta("fresh", false)
+			was = node.global_position
+		if hand != null:
+			var back: Vector3 = node.global_position - hand.global_position
+			back.y = 0.0
+			if back.length() > 6.0:
+				back = (list[i][0] as Vector3) - hand.global_position
+				back.y = 0.0
+			if back.length() > 0.05:
+				back = back.normalized()
+				node.global_position = hand.global_position + back * Objectives.JACK_TRAIL
+				node.rotation.y = lerp_angle(node.rotation.y, atan2(-back.x, -back.z), minf(1.0, delta * 12.0))
+		else:
+			var to: Vector3 = list[i][0]
+			node.global_position = to if node.global_position.distance_to(to) > 6.0 else node.global_position.lerp(to, minf(1.0, delta * 8.0))
+			node.rotation.y = lerp_angle(node.rotation.y, float(list[i][1]), minf(1.0, delta * 8.0))
+		var went := (node.global_position - was).dot(node.global_transform.basis.z)
+		_pose_jack(node, hand != null, went / maxf(delta, 0.001), delta, 0.0)
+
+
+## Handle down in a hand and up when it is left; wheels turning with the ground; forks pumped up under a load.
+func _pose_jack(model: Node3D, held: bool, speed: float, delta: float, raise: float) -> void:
+	var tiller: Node3D = model.find_child("Tiller", true, false)
+	if tiller == null:
+		return
+	tiller.rotation.x = lerp_angle(tiller.rotation.x, deg_to_rad(52.0 if held else 10.0), minf(1.0, delta * 6.0))
+	var frame: Node3D = model.find_child("Frame", true, false)
+	if frame != null:
+		frame.position.y = move_toward(frame.position.y, raise, delta * 0.2)
+	for part: Array in [["WheelL", 0.09], ["WheelR", 0.09], ["RollerL", 0.037], ["RollerR", 0.037]]:
+		var wheel: Node3D = model.find_child(part[0], true, false)
+		if wheel != null:
+			wheel.rotation.x += speed * delta / float(part[1])
+
+
+func _my_jack() -> int:
+	var list: Array = st.get("jacks", [])
+	for i in list.size():
+		if int(list[i][2]) == multiplayer.get_unique_id():
+			return i
+	return -1
+
+
+func _team_jacks(side: int) -> int:
+	var n := 0
+	for jack: Array in st.get("jacks", []):
+		if int(jack[2]) != 0 and Net.team_of(int(jack[2])) == side:
+			n += 1
+	return n
+
+
+## The nearest jack standing free, as [index, metres], or [-1, INF].
+func _free_jack() -> Array:
+	var best := [-1, INF]
+	var list: Array = st.get("jacks", [])
+	for i in list.size():
+		if i == int(st.get("docked", -2)) or int(list[i][2]) != 0 or game.local_player == null:
+			continue
+		var gap: float = (list[i][0] as Vector3).distance_to(game.local_player.global_position)
+		if gap < float(best[1]):
+			best = [i, gap]
+	return best
+
+
 func use_prompt() -> String:
 	if _mode != "payload" or st.is_empty() or _cart == null or game.local_player == null or not game.alive:
 		return ""
 	var me: int = multiplayer.get_unique_id()
-	if Net.team_of(me) != 0:
-		return ""
 	var stage := int(st["stage"])
 	var near: float = game.local_player.global_position.distance_to(_cart.global_position)
+	var has_jack: bool = int(st.get("docked", -2)) != -1
+	var hauling: bool = stage in [Objectives.HAUL_1, Objectives.HAUL_2]
+	if _my_jack() >= 0:
+		return "LEAVE THE PALLET JACK HERE" + ("   (or walk it to the crate)" if Net.team_of(me) == 0 else "")
+	var free := _free_jack()
+	var loose := ""
+	if float(free[1]) < Objectives.JACK_GRAB:
+		loose = "TAKE THIS PALLET JACK" if _team_jacks(Net.team_of(me)) < Objectives.JACK_HOLD_MAX else ""
+	if Net.team_of(me) != 0:
+		if hauling and has_jack and int(st.get("docked", -2)) >= 0 and int(st["hauler"]) == 0 and near < Objectives.JACK_GRAB:
+			return "PULL THE PALLET JACK OUT FROM UNDER IT"
+		return loose
+	if hauling and not has_jack:
+		return loose
+	if stage == Objectives.DRIVE and st.has("door"):
+		if int(st["hauler"]) == me:
+			return "GET OUT OF THE CAB"
+		if int(st["hauler"]) == 0 and game.local_player.global_position.distance_to(st["door"]) < Objectives.CAB_REACH:
+			return "DRIVE THE TRUCK"
 	if stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 		if int(st["hauler"]) == me:
 			return "LET GO OF THE PALLET JACK"
@@ -564,13 +740,19 @@ func use_prompt() -> String:
 			return "STOP UNPACKING"
 		if int(st["hauler"]) == 0 and near < Objectives.UNPACK_REACH:
 			return "UNPACK THE KIOSK   (stay beside it)"
-	return ""
+	return loose
 
 
 ## Where the load is, for the marker at the edge of the screen: [position, label, colour], or [].
 func waypoint() -> Array:
 	if _mode != "payload" or _cart == null or game.local_player == null:
 		return []
+	# The crate has nothing under it: violet is shown the nearest pallet jack instead.
+	if not st.is_empty() and int(st.get("docked", -2)) == -1 and int(st["stage"]) in [Objectives.HAUL_1, Objectives.HAUL_2] \
+			and Net.team_of(multiplayer.get_unique_id()) == 0 and _my_jack() < 0 and _team_jacks(0) == 0:
+		var free := _free_jack()
+		if int(free[0]) >= 0 and float(free[1]) > 2.5:
+			return [(st["jacks"][int(free[0])][0] as Vector3) + Vector3(0, 1.0, 0), "PALLET JACK", Color("f5c518")]
 	if game.local_player.global_position.distance_to(_cart.global_position) < 9.0:
 		return []
 	return [_cart.global_position, "KIOSK", Net.TEAM_COLORS[0].lightened(0.35)]
@@ -588,4 +770,13 @@ func map_data() -> Dictionary:
 			mates.append(bot.global_position)
 	return {"routes": _routes, "full": st.get("full", false), "stage": int(st["stage"]), "cargo": _cart.global_position,
 		"prog": float(st["prog"]), "me": game.local_player.global_position, "yaw": game.local_player.rotation.y,
-		"mates": mates, "block": int(st["block"]) > 0, "side": Net.team_of(me)}
+		"mates": mates, "block": int(st["block"]) > 0, "side": Net.team_of(me), "jacks": _jack_spots()}
+
+
+func _jack_spots() -> Array[Vector3]:
+	var spots: Array[Vector3] = []
+	var list: Array = st.get("jacks", [])
+	for i in list.size():
+		if i != int(st.get("docked", -2)):
+			spots.append(list[i][0])
+	return spots

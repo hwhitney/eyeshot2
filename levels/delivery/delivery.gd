@@ -113,7 +113,7 @@ func payload_install() -> Transform3D:
 	return ($Stations/kiosk_install as Node3D).global_transform
 
 
-## Where a side comes in at a stage. side 0 = violet (delivering), 1 = amber (stopping them);
+## Where a side comes in at a stage. side 0 = violet (delivering), 1 = orange (stopping them);
 ## group 0 = the warehouse, 1 = the road, 2 = the retail park.
 func payload_spawns(side: int, group: int) -> Array[Transform3D]:
 	var out: Array[Transform3D] = []
