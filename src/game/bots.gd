@@ -220,6 +220,7 @@ func _think(b: Dictionary, s: Dictionary, delta: float, clock: float) -> void:
 			&"dash": suits = dist > 7.0 and dist < 15.0
 			&"flash": suits = dist < 9.0
 			&"kick", &"airblast": suits = dist < 4.0
+			&"other": suits = dist < reach
 		if suits:
 			server.request_alt(id, facing)
 	if float(b["seen_for"]) >= float(tier["react"]) and facing.dot(dir) > 0.985 and ((gun and dist < reach and not (server._held_def(s).fire_mode == &"rocket" and dist < 5.0)) or dist < MELEE_REACH + 0.4):

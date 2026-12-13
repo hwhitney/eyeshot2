@@ -26,6 +26,11 @@ uniform float sigma_cyl = 0.0;
 uniform float cyl_axis = 0.0;
 uniform vec2 diplopia_px = vec2(0.0);
 uniform float diplopia_mix = 0.0;
+uniform float fog_l = 0.0;         // a plus lens held over the left eye, 0..1; fog_r the right
+uniform float fog_r = 0.0;
+uniform float fog_d = 3.0;         // its power, dioptres
+uniform float progressive = 0.0;   // 1: the add comes in gradually down the lens (no line), with soft zones low and to the sides
+uniform float swim_sigma = 0.0;    // progressives: blur, in pixels, of the unwanted astigmatism at the worst of those zones
 uniform float seg_add = 0.0;       // bifocals: dioptres of extra plus in the reading segment (0 = single vision)
 uniform float kerato = 0.0;        // keratoconus: several faint offset copies of everything, lights drawn into tails
 uniform float kerato_px = 1.0;     // screen pixels per 720p pixel
@@ -110,6 +115,7 @@ void fragment() {
 	vec2 axis = vec2(cos(cyl_axis), sin(cyl_axis));
 	float outside = 1.0;
 	float in_seg = 0.0;
+	float swim = 0.0;
 	vec2 uv = SCREEN_UV;
 	if (window_radius > 0.0) {
 		// The same outline the next pass draws the rim on (frame_sd in retina.gdshader).
@@ -119,16 +125,35 @@ void fragment() {
 		outside = smoothstep(window_radius - 0.003, window_radius + 0.012, r);
 		// Bifocals: the lower part of each lens is a reading segment.
 		in_seg = smoothstep(window_radius * 0.20, window_radius * 0.20 + 0.004, whole.y) * (1.0 - outside);
+		if (progressive > 0.5) {
+			// Progressives: distance power on top, the add building down a corridor to full at the bottom.
+			// Either side of the corridor, low in the lens, the surface is astigmatic: things swim and soften.
+			float down = smoothstep(-window_radius * 0.05, window_radius * 0.55, whole.y);
+			in_seg = down * (1.0 - outside);
+			swim = down * smoothstep(0.30, 0.95, abs(whole.x) / window_radius) * (1.0 - outside);
+		}
 		// A real lens: slightly magnified, more so toward the edge.
 		float k = 0.955 - 0.040 * pow(min(r / window_radius, 1.0), 4.0);
 		// Magnify about the middle of the pair, so the picture has no seam where the two lenses meet.
 		uv = mix(window_center + (uv - window_center) * k, uv, outside);
 	}
 	float err = mix(err_in - seg_add * in_seg, err_out, outside);
-	float sigma_sph = focus_sigma(uv, err) + sigma_cond;
+	float sigma_sph = focus_sigma(uv, err) + sigma_cond + swim * swim_sigma;
 	float s_minor = sigma_sph;
 	float s_major = sqrt(sigma_sph * sigma_sph + sigma_cyl * sigma_cyl);
 	vec3 c = blur(uv, px, s_major, s_minor, axis, err);
+
+	if (fog_l + fog_r > 0.001) {
+		// One eye fogged: a plus lens makes that eye short-sighted by fog_d. With both eyes open the
+		// fogged eye's picture lies over the clear one; the far edge of the view on its own side,
+		// which only that eye sees, is all blur.
+		float sig = focus_sigma(uv, err - fog_d) + sigma_cond + swim * swim_sigma;
+		vec3 fogged = blur(uv, px, sqrt(sig * sig + sigma_cyl * sigma_cyl), sig, axis, err - fog_d);
+		float only_l = 1.0 - smoothstep(0.14, 0.30, SCREEN_UV.x);
+		float only_r = smoothstep(0.70, 0.86, SCREEN_UV.x);
+		float share_l = mix(0.5, 1.0, only_l) * (1.0 - only_r);
+		c = mix(c, fogged, clamp(share_l * fog_l + (1.0 - share_l) * fog_r, 0.0, 1.0));
+	}
 
 	if (diplopia_mix > 0.001) {
 		vec3 ghost = blur(uv + diplopia_px * px, px, s_major, s_minor, axis, err);

@@ -79,6 +79,24 @@ def marker(parent, name, x, y, z=0.0, yaw=0.0):
     nodes.append(f'[node name="{name}" type="Marker3D" parent="{parent}"]\ntransform = {fmt(ry(yaw), g(x, y, z))}\n')
 
 
+def ramp_frame(name, x, y, yaw, pitch, length):
+    """The parts of the steel ramp that are drawn but are not its deck: the stringers under its edges
+    (with the kerbs above them), the three pairs of legs and the tie across each pair."""
+    for k, side in enumerate((-1.14, 1.14)):
+        lsolid(f"{name}Kerb{k}", x, y, 0.0, yaw, (side - 0.06, 0.0, -0.33), (side + 0.06, length, 0.3), pitch)
+    for j, ly in enumerate((2.2, 3.8, 5.5)):
+        top = ly * RAMP_RISE / RAMP_RUN - 0.22
+        for k, sx in enumerate((-0.95, 0.95)):
+            lsolid(f"{name}Leg{j}{k}", x, y, 0.0, yaw, (sx - 0.05, ly - 0.05, 0.0), (sx + 0.05, ly + 0.05, top))
+        lsolid(f"{name}Tie{j}", x, y, 0.0, yaw, (-0.95, ly - 0.035, top * 0.55 - 0.035), (0.95, ly + 0.035, top * 0.55 + 0.035))
+
+
+def lid(name, x, y, z, yaw):
+    """The lid an opened crate has standing against its back, leaning away: three steps of collision up its slope."""
+    for k, (z0, z1, out) in enumerate(((0.0, 0.37, 0.19), (0.37, 0.74, 0.28), (0.74, 1.10, 0.36))):
+        lsolid(f"{name}Lid{k}", x, y, z, yaw, (-CRATE_W / 2 - out, -CRATE_L / 2 + 0.05, z0), (-CRATE_W / 2, CRATE_L / 2 - 0.05, z1))
+
+
 YARD = ("shell", "container", "container_open", "ramp", "ridge", "berm", "heap", "cube", "tyres", "drum", "gate", "trailer", "shed", "compactor", "crane")
 WARE = ("pallet_jack", "pallets", "open_crate", "cabinet", "extinguisher")
 header = ['[gd_scene format=3]\n', '[ext_resource type="Script" path="res://levels/scrapyard/scrapyard.gd" id="1"]',
@@ -103,6 +121,9 @@ solid("FenceE", (H, -H, 0), (H + 1, H, 16))
 solid("FenceW", (-H - 1, -H, 0), (-H, H, 16))
 solid("PenWallA", (20.0, 9.85, 0), (28.0, 10.15, 3.2))
 solid("PenWallB", (32.0, 9.85, 0), (H, 10.15, 3.2))
+# the flood lamp posts just inside the fence
+for i, (x, y) in enumerate(((-39.2, 39.2), (0.0, 39.2), (39.2, 39.2), (-39.2, 0.0), (39.2, 0.0), (-39.2, -39.2), (39.2, -39.2), (20.0, -39.2), (-20.0, -39.2))):
+    solid(f"LampPost{i}", (x - 0.11, y - 0.11, 0), (x + 0.11, y + 0.11, 9.0))
 
 # ---- the crane, in the middle. Its jib and magnet are built and swung by scrapyard.gd ----
 model("CraneMast", "crane")
@@ -123,8 +144,7 @@ length = math.hypot(RAMP_RUN, RAMP_RISE)
 for name, x, y, yaw in (("RampNW", WX - CONT_W / 2 - 0.08 - RAMP_RUN, 10.7, -90), ("RampSE", WX + CONT_W / 2 + 0.08 + RAMP_RUN, -10.7, 90)):
     model(name, "ramp", x, y, 0.0, yaw)
     lsolid(name + "Solid", x, y, 0.0, yaw, (-1.1, 0.0, -0.2), (1.1, length + 0.25, 0.0), pitch)
-    for k, side in enumerate((-1.14, 1.14)):
-        lsolid(f"{name}Kerb{k}", x, y, 0.0, yaw, (side - 0.06, 0.0, 0.0), (side + 0.06, length, 0.3), pitch)
+    ramp_frame(name, x, y, yaw, pitch, length)
 
 # ---- north-west: three containers dumped in a heap ----
 for name, x, y, z, yaw in (("DumpA", -30.0, 27.6, 0.0, 72), ("DumpB", -30.6, 30.6, 0.0, 84), ("DumpC", -30.2, 29.0, CONT_H, 58)):
@@ -146,16 +166,26 @@ for name, sx, yaw in (("RidgeW", -1, -90), ("RidgeE", 1, 90)):
 for name, sy in (("RidgeFlankN", 1), ("RidgeFlankS", -1)):
     y0, y1 = sorted((RY + sy * RWID, RY + sy * (RWID + 1.5)))
     solid(name, (RX - 8.2, y0, 0), (RX + 8.2, y1, 3.0))
+    y0, y1 = sorted((RY + sy * (RWID + 1.5), RY + sy * (RWID + 2.2)))      # the scrap that spills out past the flank
+    solid(name + "Spill", (RX - 6.0, y0, 0), (RX + 6.0, y1, 1.3))
 
 # ---- east: a long berm of scrap with the compactor bay cut through it ----
 BERM_X = 20.0
 for i, cy in enumerate((-26.0, -17.0, -3.0, 6.0)):
     model(f"Berm{i}", "berm", BERM_X, cy, 0.0, 180 if i % 2 else 0, parent="Junk")
     solid(f"Berm{i}Solid", (BERM_X - 1.9, cy - 4.5, 0), (BERM_X + 1.9, cy + 4.5, 2.6))
+    # the pile is fatter than that below its shoulders. Kept too high to hop onto, so the berm is no easier to climb.
+    solid(f"Berm{i}Skirt", (BERM_X - 2.4, cy - 4.45, 0), (BERM_X + 2.4, cy + 4.45, 2.35))
 CX, CY = 20.0, -10.0
 model("Compactor", "compactor", CX, CY)
 solid("CompactorAnvil", (CX - 4.0, CY + 2.0, 0), (CX + 4.0, CY + 2.4, 3.2))
 solid("CompactorHousing", (CX - 4.0, CY - 3.4, 0), (CX + 4.0, CY - 1.98, 2.9))
+for k, sx in enumerate((-1, 1)):                              # the portal over each mouth, and the control pedestal outside it
+    for j, y in enumerate((CY - 2.2, CY + 2.2)):
+        solid(f"CompactorPortal{k}{j}", (CX + sx * 4.15 - 0.1, y - 0.1, 0), (CX + sx * 4.15 + 0.1, y + 0.1, 3.7))
+    solid(f"CompactorLintel{k}", (CX + sx * 4.15 - 0.1, CY - 2.3, 3.6), (CX + sx * 4.15 + 0.1, CY + 2.3, 3.8))
+    px, py = CX + sx * 4.6, CY - sx * 2.8
+    solid(f"CompactorPedestal{k}", (px - 0.28, py - 0.2, 0), (px + 0.28, py + 0.2, 1.25))
 marker("Props", "Compactor0", CX - 4.6, CY + 2.8, 0.0, 0)
 marker("Props", "Compactor1", CX + 4.6, CY - 2.8, 0.0, 180)
 
@@ -167,6 +197,9 @@ solid("Gate0Solid", (27.95, 9.68, 0), (32.05, 9.88, 2.9))
 model("Heap", "heap", 0.0, 22.0, parent="Junk")
 solid("HeapSolid", (-2.4, 19.6, 0), (2.4, 24.4, 3.0))
 solid("HeapSkirt", (-3.0, 20.6, 0), (3.0, 23.4, 1.6))
+solid("HeapSkirtNS", (-1.4, 18.9, 0), (1.4, 25.1, 1.6))                          # the heap is round: these fill out the square
+lsolid("HeapDiag", 0.0, 22.0, 0.0, 45, (-2.4, -2.4, 0), (2.4, 2.4, 1.6))
+solid("HeapStray", (2.5, 24.1, 1.0), (3.3, 24.6, 2.1))                           # a dead kiosk leaning out of its south-east side
 GRAVES = ((-12.0, 0, 0, 0), (-9.0, 8, -9, 0), (-6.0, -4, 0, 0), (-3.0, 0, 90, 0), (0.0, 3, 0, 7), (3.0, -6, 14, 0),
           (6.0, 0, 0, 0), (9.0, 12, 90, 0), (12.0, -3, -6, -5))
 for i, (x, turn, pitch_k, roll_k) in enumerate(GRAVES):
@@ -195,6 +228,7 @@ solid("TrailerRoof", (TXC - 4.15, TYC - 1.65, 2.75), (TXC + 4.15, TYC + 1.65, 2.
 solid("TrailerDoorLeaf", (TXC - 3.0, TYC - 1.64, 0), (TXC - 1.0, TYC - 1.5, 2.45))
 model("Cabinet0", "cabinet", TXC + 3.3, TYC + 1.08, 0.0, 180, parent="Props")
 solid("CabinetSolid", (TXC + 3.0, TYC + 0.78, 0), (TXC + 3.6, TYC + 1.38, 1.32))
+solid("TrailerShelf", (TXC - 3.9, TYC + 1.05, 1.5), (TXC - 2.2, TYC + 1.4, 1.9))
 
 # ---- south: the clinic shelter, open to the north ----
 SXC, SYC = 0.0, -35.0
@@ -202,6 +236,7 @@ model("Shed", "shed", SXC, SYC)
 for i, x in enumerate((-9.5, -9.5 / 3, 9.5 / 3, 9.5)):
     solid(f"ShedPost{i}", (SXC + x - 0.14, SYC + 4.4 - 0.14, 0), (SXC + x + 0.14, SYC + 4.4 + 0.14, 4.0))
 solid("ShedRoof", (SXC - 10.0, SYC - 5.0, 3.45), (SXC + 10.0, SYC + 5.3, 3.65))
+solid("ShedBack", (SXC - 9.61, SYC - 5.0, 0), (SXC + 9.61, SYC - 4.49, 3.3))      # its boarded back and back posts, out from the fence
 
 # ---- bales of crushed scrap: a low wall south of the crane, and stacks about the place ----
 n = 0
@@ -243,6 +278,7 @@ for i, (x, y, yaw) in enumerate(((-33.0, 16.0, 20), (33.0, -30.0, 100))):
     nodes.append(f'[node name="Kiosk" parent="Props/Opened{i}" instance=ExtResource("kiosk")]\n'
                  'transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.50, -1.48)\n')
     lsolid(f"Opened{i}Solid", x, y, 0.0, yaw, (-CRATE_W / 2, -CRATE_L / 2, 0), (CRATE_W / 2, CRATE_L / 2, CRATE_H))
+    lid(f"Opened{i}", x, y, 0.0, yaw)
 for i, (x, y, yaw) in enumerate(((26.4, 28.47, 0), (-9.0, -39.9, 180), (22.5, 9.8, 0), (-39.9, 4.0, 90), (39.9, -20.0, -90))):
     model(f"Extinguisher{i}", "extinguisher", x, y, 0.0, yaw, parent="Props")
 

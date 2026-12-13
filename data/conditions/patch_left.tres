@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"patch_left"
+display_name = "PATCHED LEFT EYE"
+seconds_per_hit = 5.0
+cap_seconds = 5.0
+fixed = true
+magnitude = 1.0
+card_text = "PATCHED EYE (LEFT) — an adhesive patch over the left eye: the left of the field is gone and depth with it · 5s · a patch on the other eye knocks this one off"

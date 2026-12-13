@@ -127,6 +127,7 @@ func _init() -> void:
 	fails += _case("a robot that walks up to a mine sets it off", exe, base + ["--solo", "--port=%d" % (PORT + 8), "--bots=2", "--bot-tier=hard", "--probe=mine", "--hold=detacher", "--auto-alt", "--at=0,0.1,0,0,-30"])
 	# The Nystagmatic's bank shot: aimed at the floor half way to a robot standing 8 m off, the round skips up into it.
 	dummy = OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 10), "--expect=stay", "--name=Dummy", "--at=6,0.1,2,0,0"])
+	fails += _case("E swaps the eyewear worn for a pair on the floor", exe, base + ["--solo", "--port=%d" % (PORT + 31), "--probe=eyeswap", "--bots=0", "--level=warehouse", "--at=0,0.1,-10,0,0"])
 	fails += _case("a bank shot skips off the floor into a robot", exe, base + ["--solo", "--port=%d" % (PORT + 10), "--probe=bank", "--hold=nystag", "--auto-alt", "--at=6,0.1,-6,180,-24.6"])
 	OS.kill(dummy)
 	# Level rotation: when the round ends the whole session moves to the next level, robots and joined players with it.

@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="ConditionDef" format=3]
+
+[ext_resource type="Script" path="res://src/vision/condition_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"fog_left"
+display_name = "FOGGED LEFT EYE"
+seconds_per_hit = 3.0
+cap_seconds = 9.0
+fixed = false
+magnitude = 3.0
+card_text = "FOGGED EYE (LEFT) — a +3.00 D lens over the left eye: that eye is short-sighted, and its blurred picture lies over the clear one · +3s per hit to 9s · both eyes fogged is plain blur"

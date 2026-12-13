@@ -42,7 +42,7 @@ var _clock := 0.0
 
 func _ready() -> void:
 	# Guns added since the layout was generated (tools/gen_docks.py); skipped once a regenerated layout has them.
-	for extra: Array in [["nystag_A", Vector3(-22, 0, 12.5)], ["nystag_B", Vector3(-2, 0, -21.5)]]:
+	for extra: Array in [["nystag_A", Vector3(-22, 0, 12.5)], ["nystag_B", Vector3(-2, 0, -21.5)], ["occluder_A", Vector3(-4, 0, 5)], ["flipper_A", Vector3(-18, 0, -20.5)]]:
 		if $Pickups.has_node(NodePath(str(extra[0]))):
 			continue
 		var spot := Marker3D.new()

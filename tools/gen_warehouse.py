@@ -190,7 +190,6 @@ def turned(name, x, y, half_x, half_y, tall, yaw, z=0.0):
 
 nodes.append('[node name="Props" type="Node3D" parent="."]\n')
 model("Ducts", "ducts", parent="Props")
-
 # a parked forklift on the open west floor, and hand pallet trucks left about
 model("Forklift", "forklift", -24.0, -1.5, 0.0, 30, parent="Props")
 turned("ForkliftSolid", -24.0, -1.5 + 0.2, 0.62, 1.30, 2.2, 30)
@@ -210,6 +209,11 @@ for i, (x, y, yaw) in enumerate(((24.0, -3.0, 20), (-24.5, 14.0, 100), (6.0, -17
     nodes.append(f'[node name="Kiosk" parent="Props/Opened{i}" instance=ExtResource("kiosk")]\n'
                  f'transform = Transform3D({LYING}, 0, 0.50, -1.48)\n')     # base at one end, antennas just inside the other
     turned(f"OpenedSolid{i}", x, y, CRATE_W / 2, CRATE_L / 2, CRATE_H, yaw)
+    # the lid standing against its back, leaning away: three steps of collision up its slope
+    for k, (z0, z1, out) in enumerate(((0.0, 0.37, 0.19), (0.37, 0.74, 0.28), (0.74, 1.10, 0.36))):
+        off = -(CRATE_W / 2 + out / 2)
+        turned(f"OpenedLid{i}{k}", x + off * math.cos(math.radians(yaw)), y + off * math.sin(math.radians(yaw)),
+               out / 2, CRATE_L / 2 - 0.05, z1 - z0, yaw, z0)
 
 # floor-stock kiosks on standby in a row by the north wall
 for i, x in enumerate((23.0, 25.0, 27.0, 29.0, 31.0)):

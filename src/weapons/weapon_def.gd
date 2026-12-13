@@ -51,6 +51,7 @@ enum Slot { MELEE, SIDEARM, HEAVY }
 ##   &"mine"      a rocket weapon's blob that clings where it lands and bursts when someone comes near; spends alt_cost
 ##   &"dash"      throws the shooter forward along the aim; spends alt_cost
 ##   &"bank"      one exact shot that skips off the first wall, floor or ceiling it meets and carries on, for alt_damage; spends alt_cost
+##   &"other"     the same shot as left mouse, but it carries alt_conditions instead (the other eye); spends alt_cost
 ##   &"kick"      a blank: throws the shooter back along the barrel and everyone in the cone away; spends alt_cost
 @export var alt: StringName = &""
 ## Rounds the right-mouse action spends, and the pause after it.
@@ -86,6 +87,8 @@ enum Slot { MELEE, SIDEARM, HEAVY }
 @export var backstab_kills: bool = false
 ## Condition ids applied to the victim on every hit (see data/conditions).
 @export var conditions: Array[StringName] = []
+## What the &"other" secondary applies instead.
+@export var alt_conditions: Array[StringName] = []
 ## Gun effect card, in clinical units.
 @export var card_lines: PackedStringArray = []
 

@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="WeaponDef" format=3]
+
+[ext_resource type="Script" path="res://src/weapons/weapon_def.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+id = &"flipper"
+display_name = "THE FLIPPER"
+slot = 1
+damage = 4
+interval_ms = 380
+magazine = 10
+reserve = 20
+reload_ms = 1300
+gun_range = 45.0
+spread_deg = 1.1
+recoil_deg = 1.1
+conditions = Array[StringName]([&"fog_left"])
+alt = &"other"
+alt_cost = 1
+alt_interval_ms = 380
+alt_conditions = Array[StringName]([&"fog_right"])
+card_lines = PackedStringArray("4 dmg · twin barrels, a +3.00 D lens from each", "left mouse: fogs their LEFT eye · right mouse: their RIGHT eye", "one eye fogged: a blurred picture over the clear one, 3 s a hit", "fog both eyes and everything far is plain blur")

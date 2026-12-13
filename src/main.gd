@@ -204,6 +204,30 @@ func _process(_delta: float) -> void:
 		_args.erase("probe")
 		_expect = ""
 		_finish(Net.level_id() == "scrapyard")
+	if _game != null and _args.get("probe", "") == "eyeswap" and _game.local_player != null and _game.server != null and _game.server.last.has(1):
+		# Standing on a pair of glasses with bare eyes puts them on. Then a pair of contacts is laid
+		# at our feet: E must swap to them and leave the glasses where the contacts were.
+		var srv: RefCounted = _game.server
+		var here: Vector3 = _game.local_player.global_position
+		var worn: StringName = srv.state(1)["aid"]
+		var power: float = srv.state(1)["lens_power"]
+		if _probe_msec == 0 and worn == &"glasses":
+			_probe_msec = Time.get_ticks_msec()
+			srv._add_pickup(&"contacts", here, 0, 0.0, -1, -1.25)
+		elif _probe_msec > 0 and Time.get_ticks_msec() - _probe_msec > 600 and worn == &"glasses":
+			srv.request_swap(1)
+		elif _probe_msec > 0 and worn == &"contacts":
+			var left := 0
+			for pid: int in srv.pickups:
+				if srv.pickups[pid]["kind"] == &"glasses" and (srv.pickups[pid]["pos"] as Vector3).distance_to(here) < 1.5:
+					left += 1
+			print("AUTOTEST swapped glasses for contacts %s D; %d pair of glasses left on the floor" % [power, left])
+			_args.erase("probe")
+			_finish(left == 1 and is_equal_approx(power, -1.25))
+		elif _probe_msec > 0 and Time.get_ticks_msec() - _probe_msec > 8000:
+			print("AUTOTEST eyeswap: still wearing %s" % worn)
+			_args.erase("probe")
+			_finish(false)
 	if _game != null and _args.get("probe", "") == "hunted" and _game.stats["deaths"] > 0:
 		print("AUTOTEST bots found and killed the hosting player")
 		_args.erase("probe")

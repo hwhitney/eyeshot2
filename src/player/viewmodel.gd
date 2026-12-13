@@ -22,12 +22,16 @@ const VIEWS := {
 	&"detacher": preload("res://src/weapons/views/detacher_view.gd"),
 	&"desiccator": preload("res://src/weapons/views/desiccator_view.gd"),
 	&"nystag": preload("res://src/weapons/views/nystag_view.gd"),
+	&"occluder": preload("res://src/weapons/views/occluder_view.gd"),
+	&"flipper": preload("res://src/weapons/views/flipper_view.gd"),
 }
 
 const ELBOW := Vector3(0.40, -0.50, -0.26)
 const ARM_SCALE := 1.6            ## the hand is drawn large, to suit the oversized props it holds
 const ARM_LENGTH := 0.37 * ARM_SCALE   ## elbow to the centre of the grip
 const SWAP_TIME := 0.22
+## Every weapon is carried this much lower than its view was first posed: clear of the crosshair.
+const CARRY := Vector3(0.0, -0.085, 0.0)
 ## The centre of the closed fist's grip, in the hand part's own space (see build_eyebot.py).
 const GRIP_IN_HAND := Vector3(-0.032, -0.075, 0.0)
 
@@ -196,7 +200,7 @@ func _process(delta: float) -> void:
 	if _view.use_rig_basis:
 		turn = Basis.from_euler(Vector3(-0.5 * raise, 0.0, 0.0)) * _view.rig_basis
 	var pivot := WeaponView.HAND
-	_rig.transform = Transform3D(turn, bob + _view.rig_offset + Vector3(0.0, -0.35, 0.05) * raise + pivot - turn * pivot)
+	_rig.transform = Transform3D(turn, bob + CARRY + _view.rig_offset + Vector3(0.0, -0.35, 0.05) * raise + pivot - turn * pivot)
 
 	_pose_fingers(_right, _view.grip_open)
 	_pose_fingers(_left, _view.left_grip_open)

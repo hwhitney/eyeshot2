@@ -55,7 +55,7 @@ var _where := "--where" in OS.get_cmdline_user_args()
 
 func _ready() -> void:
 	# Guns added since the layout was generated (tools/gen_factory.py); skipped once a regenerated layout has them.
-	for extra: Array in [["nystag_A", Vector3(-20, 0, 11)], ["nystag_B", Vector3(28, 0, -27.5)]]:
+	for extra: Array in [["nystag_A", Vector3(-20, 0, 11)], ["nystag_B", Vector3(28, 0, -27.5)], ["occluder_A", Vector3(23, 0, -7)], ["flipper_A", Vector3(1.5, 0, 20)]]:
 		if $Pickups.has_node(NodePath(str(extra[0]))):
 			continue
 		var spot := Marker3D.new()

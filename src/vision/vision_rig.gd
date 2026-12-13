@@ -245,7 +245,17 @@ func _process(delta: float) -> void:
 	_retina.set_shader_parameter("cracks", state.cracks())
 	var bifocal: bool = state.bifocal and state.aid == &"glasses"
 	_optics.set_shader_parameter("seg_add", VisionState.BIFOCAL_ADD_D if bifocal else 0.0)
-	_retina.set_shader_parameter("seg_line", 1.0 if bifocal else 0.0)
+	var progressive: bool = state.progressive and state.aid == &"glasses"
+	if progressive:
+		_optics.set_shader_parameter("seg_add", VisionState.BIFOCAL_ADD_D)
+	_optics.set_shader_parameter("progressive", 1.0 if progressive else 0.0)
+	_optics.set_shader_parameter("swim_sigma", px_per_diopter() * VisionState.PROGRESSIVE_SWIM_D if progressive else 0.0)
+	_retina.set_shader_parameter("seg_line", 1.0 if bifocal and not progressive else 0.0)
+	_retina.set_shader_parameter("patch_l", state.patch_amount(&"left"))
+	_retina.set_shader_parameter("patch_r", state.patch_amount(&"right"))
+	_optics.set_shader_parameter("fog_l", state.fog_amount(&"left"))
+	_optics.set_shader_parameter("fog_r", state.fog_amount(&"right"))
+	_optics.set_shader_parameter("fog_d", state.def(&"fog_left").magnitude)
 	_retina.set_shader_parameter("macula", state.macula_amount())
 	_retina.set_shader_parameter("deutan", state.colorblind_amount())
 	_retina.set_shader_parameter("curtain", state.detach_amount())

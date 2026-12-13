@@ -27,6 +27,10 @@ var glasses_style := 0
 ## the hands and the gun are sharp and anything far is not.
 const BIFOCAL_ADD_D := 2.0
 var bifocal := false
+## Progressives: the same add, reached gradually down the lens with no line. The price is
+## unwanted astigmatism low and to the sides of each lens: about this many dioptres at worst.
+const PROGRESSIVE_SWIM_D := 1.0
+var progressive := false
 const GLASSES_STYLES: Array[String] = ["ROUND", "AVIATOR"]
 ## The shader frame each style draws (see frame_sd in retina.gdshader). Frames 1
 ## (browline) and 3 (pince-nez) exist in the shader but were rejected in playtest.
@@ -58,6 +62,10 @@ const DEFS: Array[ConditionDef] = [
 	preload("res://data/conditions/detach.tres"),
 	preload("res://data/conditions/dryeye.tres"),
 	preload("res://data/conditions/nystagmus.tres"),
+	preload("res://data/conditions/patch_left.tres"),
+	preload("res://data/conditions/patch_right.tres"),
+	preload("res://data/conditions/fog_left.tres"),
+	preload("res://data/conditions/fog_right.tres"),
 ]
 
 ## Dry eye: how far the tear film has broken up since the last blink, 0..1.
@@ -158,6 +166,11 @@ func hit(id: StringName) -> void:
 		# A dilated pupil cannot close against a flash: it lasts twice as long.
 		timers[id] = d.cap_seconds * 2.0
 		return
+	# Only one eye can be patched: a new patch knocks the other off.
+	if id == &"patch_left":
+		timers.erase(&"patch_right")
+	elif id == &"patch_right":
+		timers.erase(&"patch_left")
 	if d.fixed:
 		timers[id] = d.cap_seconds
 	else:
@@ -327,6 +340,17 @@ func detach_amount() -> float:
 	return clampf(left / def(&"detach").cap_seconds, 0.0, 1.0) * clampf(left / 0.8, 0.0, 1.0)
 
 
+## A patched eye: how much of that eye's side is covered, 0..1. side is &"left" or &"right".
+## The patch slaps on at once and peels away over its last half second.
+func patch_amount(side: StringName) -> float:
+	return clampf(time_left(StringName("patch_" + str(side))) / 0.5, 0.0, 1.0)
+
+
+## A fogged eye (a plus lens held over it): 0..1, fading over its last second.
+func fog_amount(side: StringName) -> float:
+	return clampf(time_left(StringName("fog_" + str(side))) / 1.0, 0.0, 1.0)
+
+
 ## Nystagmus: how hard the eyes are beating, 0..1 (it dies away over its last second).
 func nystagmus_amount() -> float:
 	return clampf(time_left(&"nystagmus") / 1.0, 0.0, 1.0) * def(&"nystagmus").magnitude
@@ -392,8 +416,8 @@ func readout() -> PackedStringArray:
 	if corrected:
 		out.append("CORRECTED   PLANO")
 	elif aid == &"glasses":
-		out.append("%s %s %s D%s   lens %d/%d" % [GLASSES_STYLES[glasses_style], "BIFOCALS" if bifocal else "GLASSES", signed(lens_power),
-			"  ADD +%.2f" % BIFOCAL_ADD_D if bifocal else "", lens_hp, GLASSES_LENS_HP])
+		out.append("%s %s %s D%s   lens %d/%d" % [GLASSES_STYLES[glasses_style], "PROGRESSIVES" if progressive else ("BIFOCALS" if bifocal else "GLASSES"), signed(lens_power),
+			"  ADD +%.2f" % BIFOCAL_ADD_D if (bifocal or progressive) else "", lens_hp, GLASSES_LENS_HP])
 	elif aid == &"prk":
 		out.append("PRK   permanent   starbursts round lights")
 	elif aid == &"lasik":
@@ -434,6 +458,11 @@ func readout() -> PackedStringArray:
 		out.append("GLAUCOMA   field %d%%   %.1fs" % [roundi(tunnel_radius() * 100.0), time_left(&"glaucoma")])
 	if time_left(&"cataract") > 0.0:
 		out.append("CATARACT   lens opacity %d%%   %.1fs" % [roundi(cataract_amount() * 100.0), time_left(&"cataract")])
+	for side: StringName in [&"left", &"right"]:
+		if patch_amount(side) > 0.0:
+			out.append("%s EYE PATCHED   monocular   %.1fs" % [str(side).to_upper(), time_left(StringName("patch_" + str(side)))])
+		if fog_amount(side) > 0.0:
+			out.append("%s EYE FOGGED   +%.2f D   %.1fs" % [str(side).to_upper(), def(&"fog_left").magnitude, time_left(StringName("fog_" + str(side)))])
 	if time_left(&"dilation") > 0.0:
 		out.append("MYDRIASIS   pupil ×%.1f   %.1fs" % [pupil_scale(), time_left(&"dilation")])
 	if time_left(&"dazzle") > 0.0:

@@ -33,6 +33,8 @@ const HELD := {
 	&"detacher": ["res://art/weapons/detacher/detacher.glb", 0.9],
 	&"desiccator": ["res://art/weapons/desiccator/desiccator.glb", 0.9],
 	&"nystag": ["res://art/weapons/nystag/nystag.glb", 0.95],
+	&"occluder": ["res://art/weapons/occluder/occluder.glb", 0.95],
+	&"flipper": ["res://art/weapons/flipper/flipper.glb", 0.95],
 }
 const MARK_SHADER := "shader_type spatial;
 render_mode unshaded, blend_add, depth_test_disabled, depth_draw_never, shadows_disabled;

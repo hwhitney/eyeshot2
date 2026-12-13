@@ -13,6 +13,8 @@ uniform float tunnel_radius = 0.52;
 uniform float seg_line = 0.0;      // bifocals: 1 draws the top edge of the reading segment
 uniform float macula = 0.0;        // macular degeneration: the centre of the field fades and warps
 uniform float squint = 0.0;
+uniform float patch_l = 0.0;       // an eye patch over the left eye, 0..1 (peeling away as it falls); patch_r the right
+uniform float patch_r = 0.0;
 uniform float deutan = 0.0;        // deuteranopia: the green cones drop out
 uniform float curtain = 0.0;       // retinal detachment: a shadow rising from below
 uniform float gaze_shift = 0.0;    // nystagmus: the eye's sideways drift, as a fraction of the screen width
@@ -411,6 +413,26 @@ void fragment() {
 	c *= 1.0 - murk * smoothstep(0.08, 0.55, dot(c, vec3(0.2126, 0.7152, 0.0722)));
 
 	c = mix(c, vec3(1.6), dazzle);
+
+	if (patch_l + patch_r > 0.001) {
+		// One eye covered. What is left is the other eye's field: all of its own side, and across
+		// the middle only as far as the nose lets it see. The covered side is the inside of the patch:
+		// black cloth, a little daylight leaking in round its edge.
+		for (int k = 0; k < 2; k++) {
+			float amt = k == 0 ? patch_l : patch_r;
+			if (amt > 0.001) {
+				float x = k == 0 ? uv.x : 1.0 - uv.x;
+				// the edge of the other eye's view: the bridge of the nose, wider low down, the brow at the top
+				float nose = 0.215 + 0.085 * smoothstep(0.35, 1.0, uv.y) + 0.035 * smoothstep(0.30, 0.0, uv.y);
+				float edge = mix(-0.08, nose, smoothstep(0.0, 1.0, amt));
+				float cover = 1.0 - smoothstep(edge - 0.035, edge + 0.035, x);
+				float weave = 0.5 + 0.5 * sin(uv.x * 900.0 * aspect) * sin(uv.y * 900.0);
+				vec3 cloth = vec3(0.014, 0.012, 0.016) + vec3(0.010) * weave;
+				cloth += vec3(0.16, 0.075, 0.05) * exp(-max(edge - x, 0.0) * 26.0);      // light through the skin at its edge
+				c = mix(c * (1.0 - 0.07 * amt), cloth, cover);
+			}
+		}
+	}
 
 	if (squint > 0.001) {
 		float x = (uv.x - 0.5) * 2.0;

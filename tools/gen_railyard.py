@@ -104,6 +104,24 @@ def crates(name, x, y, z=0.0, yaw=90, high=1, wide=1):
     lsolid(name + "Solid", x, y, z, yaw, (-half, -CRATE_L / 2, 0), (half, CRATE_L / 2, high * CRATE_H))
 
 
+def ramp_frame(name, x, y, yaw, pitch, length):
+    """The parts of the scrap yard's steel ramp that are drawn but are not its deck: the stringers under
+    its edges (with the kerbs above them), the three pairs of legs and the tie across each pair."""
+    for k, side in enumerate((-1.14, 1.14)):
+        lsolid(f"{name}Kerb{k}", x, y, 0.0, yaw, (side - 0.06, 0.0, -0.33), (side + 0.06, length, 0.3), pitch)
+    for j, ly in enumerate((2.2, 3.8, 5.5)):
+        top = ly * RAMP_RISE / RAMP_RUN - 0.22
+        for k, sx in enumerate((-0.95, 0.95)):
+            lsolid(f"{name}Leg{j}{k}", x, y, 0.0, yaw, (sx - 0.05, ly - 0.05, 0.0), (sx + 0.05, ly + 0.05, top))
+        lsolid(f"{name}Tie{j}", x, y, 0.0, yaw, (-0.95, ly - 0.035, top * 0.55 - 0.035), (0.95, ly + 0.035, top * 0.55 + 0.035))
+
+
+def lid(name, x, y, z, yaw):
+    """The lid an opened crate has standing against its back, leaning away: three steps of collision up its slope."""
+    for k, (z0, z1, out) in enumerate(((0.0, 0.37, 0.19), (0.37, 0.74, 0.28), (0.74, 1.10, 0.36))):
+        lsolid(f"{name}Lid{k}", x, y, z, yaw, (-CRATE_W / 2 - out, -CRATE_L / 2 + 0.05, z0), (-CRATE_W / 2, CRATE_L / 2 - 0.05, z1))
+
+
 OWN = ("shell", "yard", "loco", "boxcar", "flatcar", "signal", "points", "sleepers", "snowbank")
 YARD = ("container", "ramp", "drum")
 WARE = ("pallet_jack", "pallets", "open_crate", "cabinet", "extinguisher", "forklift")
@@ -154,6 +172,8 @@ for name, res, x, top in (("FlatA", "flatcar", -14.0, PLAT), ("FlatB", "flatcar"
     solid(name + "Solid", (x - WAGON_L / 2, 10.0 - WAGON_W / 2, 0), (x + WAGON_L / 2, 10.0 + WAGON_W / 2, top))
     for k, sx in enumerate((-1, 1)):                          # couplers: enough to stop a walker, low enough to hop
         solid(f"{name}Coupler{k}", (x + sx * (WAGON_L / 2 + 0.25) - 0.25, 9.8, 0.6), (x + sx * (WAGON_L / 2 + 0.25) + 0.25, 10.2, 1.1))
+        for j, by in enumerate((10.0 - 0.88, 10.0 + 0.88)):   # the buffers either side of it
+            solid(f"{name}Buffer{k}{j}", (x + sx * WAGON_L / 2, by - 0.18, 0.86), (x + sx * (WAGON_L / 2 + 0.36), by + 0.18, 1.2))
 crates("LoadA0", -17.6, 10.0, PLAT, 90, high=1, wide=2)
 crates("LoadA1", -10.4, 10.0, PLAT, 90, high=2, wide=2)
 crates("LoadB0", 14.4, 10.0, PLAT, 90, high=2, wide=2)
@@ -161,6 +181,9 @@ crates("LoadB0", 14.4, 10.0, PLAT, 90, high=2, wide=2)
 model("Engine", "loco", 25.0, 26.0, RAIL, 90, parent="Stock")
 solid("EngineSolid", (17.0, 24.5, 0), (33.0, 27.5, 4.3))
 solid("EnginePlough", (16.5, 24.6, 0), (17.0, 27.4, 1.1))
+solid("EngineCoupler", (33.0, 25.84, 0.8), (33.5, 26.16, 1.2))
+for j, by in enumerate((26.0 - 0.88, 26.0 + 0.88)):
+    solid(f"EngineBuffer{j}", (33.0, by - 0.18, 0.86), (33.36, by + 0.18, 1.22))
 
 # ---- the loading platform, its ramps and its canopy ----
 PX0, PX1, PY0, PY1 = -20.0, 12.0, 11.6, 19.0
@@ -170,6 +193,15 @@ pitch = math.degrees(math.atan2(PLAT, run))
 length = math.hypot(run, PLAT)
 lsolid("PlatRampW", -27.0, 15.3, 0.0, -90, (-2.1, 0.0, -0.3), (2.1, length + 0.15, 0.0), pitch)
 lsolid("PlatRampE", 19.0, 15.3, 0.0, 90, (-2.1, 0.0, -0.3), (2.1, length + 0.15, 0.0), pitch)
+# The ramps are drawn as solid wedges: steps of collision fill each one under its slab, their tops just below the slope.
+for name, rx_, ryaw in (("PlatRampW", -27.0, -90), ("PlatRampE", 19.0, 90)):
+    for k in range(1, 7):
+        lsolid(f"{name}Fill{k}", rx_, 15.3, 0.0, ryaw, (-2.1, k * run / 7, max(0.0, PLAT * (k - 1) / 7 - 0.05)), (2.1, run, PLAT * k / 7 - 0.05))
+# The yard model has a snowdrift hanging in the air off the east end of the platform (the last of the four along
+# its back edge is placed past the end). It is drawn, so it is solid; take these two out if the model is put right.
+solid("StrayDrift0", (12.5, 18.25, 1.06), (16.7, 18.75, 1.34))
+solid("StrayDrift1", (13.1, 18.1, 1.06), (16.1, 18.9, 1.34))
+solid("StrayDrift2", (12.3, 18.4, 1.1), (16.9, 18.6, 1.3))
 for i, x in enumerate((-12.0, -2.0, 8.0)):
     for k, y in enumerate((13.0, 18.6)):
         solid(f"CanopyPost{i}{k}", (x - 0.12, y - 0.12, PLAT), (x + 0.12, y + 0.12, 4.6))
@@ -199,8 +231,7 @@ length = math.hypot(RAMP_RUN, RAMP_RISE)
 RX_, RY_ = SX1 + 0.08 + RAMP_RUN, -22.6
 model("RampBox", "ramp", RX_, RY_, 0.0, 90)
 lsolid("RampBoxSolid", RX_, RY_, 0.0, 90, (-1.1, 0.0, -0.2), (1.1, length + 0.25, 0.0), pitch)
-for k, side in enumerate((-1.14, 1.14)):
-    lsolid(f"RampBoxKerb{k}", RX_, RY_, 0.0, 90, (side - 0.06, 0.0, 0.0), (side + 0.06, length, 0.3), pitch)
+ramp_frame("RampBox", RX_, RY_, 90, pitch, length)
 
 # ---- the relay hut the exam kiosk stands against, and the fuel tank ----
 HX0, HX1, HY0, HY1 = -5.6, -2.4, -26.3, -23.7
@@ -243,6 +274,7 @@ for i, (x, y, z, yaw) in enumerate(((5.0, 17.9, PLAT, 90), (-9.0, -22.6, 0, 0)))
     nodes.append(f'[node name="Kiosk" parent="Props/Opened{i}" instance=ExtResource("kiosk")]\n'
                  'transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.50, -1.48)\n')
     lsolid(f"Opened{i}Solid", x, y, z, yaw, (-CRATE_W / 2, -CRATE_L / 2, 0), (CRATE_W / 2, CRATE_L / 2, CRATE_H))
+    lid(f"Opened{i}", x, y, z, yaw)
 model("Cabinet0", "cabinet", 20.0, -30.65, 0.0, 0, parent="Props")
 solid("CabinetSolid", (19.7, -30.95, 0), (20.3, -30.35, 1.32))
 # a fire point hangs on a face; yaw is the way it looks (0 south, 90 east, 180 north, -90 west)

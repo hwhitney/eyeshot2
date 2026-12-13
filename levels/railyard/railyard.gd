@@ -56,6 +56,11 @@ func _ready() -> void:
 	_line = all.get("train", Transform3D.IDENTITY)
 	_road = all.get("siding", Transform3D.IDENTITY)
 	_build_bodies()                  # the server needs these too: the train and the wagon stop shots
+	for extra: Array in [["occluder_A", Vector3(23, 0, -7)], ["flipper_A", Vector3(-29.5, 0, -8)]]:
+		var spot := Marker3D.new()
+		spot.name = extra[0]
+		spot.position = extra[1]
+		$Pickups.add_child(spot)
 	if DisplayServer.get_name() == "headless":
 		set_process(false)           # a dedicated server or a test: collision and markers are all it needs
 		return

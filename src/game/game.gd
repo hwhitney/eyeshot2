@@ -104,6 +104,7 @@ var _rockets: Dictionary = {}       # rocket id -> RocketFx in flight
 var _bolts: Dictionary = {}         # bolt id -> BoltFx in flight
 ## The gun at our feet that E would swap in (its slot is already full), or &"".
 var swap_offer: StringName = &""
+var aid_offer: Node3D                  # eyewear on the floor that E would swap ours for
 var _scope := 0.0                   # 0 = from the hip, 1 = eye at the scope
 var _pickup_nodes: Dictionary = {}  # pickup id -> Pickup
 var _send_accum := 0.0
@@ -127,7 +128,7 @@ var _alt_ready_msec := 0
 var bolt_axis := 0.0
 var bolt_spread := 0.0
 var _flex_clock := 0.0
-const FLEX_PERIOD_S := 1.3        # one full breath of the line, wide to narrow and back
+const FLEX_PERIOD_S := 2.17        # one full breath of the line, wide to narrow and back
 const AXIS_TURN_DEG_S := 150.0    # how fast right mouse turns it
 var _spray_ready := 0
 var _spray_last: Dictionary = {}     # server: peer id -> when they last sprayed
@@ -462,6 +463,7 @@ func _update_stations(delta: float, playing: bool) -> void:
 				near_station = i
 	# A gun on the floor whose slot we have already filled: E swaps.
 	swap_offer = &""
+	aid_offer = null
 	if alive and exam.is_empty() and near_station < 0:
 		for node: Node3D in _pickup_nodes.values():
 			var offered := Weapons.get_def(node.kind)
@@ -470,6 +472,13 @@ func _update_stations(delta: float, playing: bool) -> void:
 				continue
 			if loadout.has(int(offered.slot)) and loadout[int(offered.slot)]["id"] != offered.id:
 				swap_offer = offered.id
+		# Eyewear on the floor while we are wearing some: E swaps that too.
+		aid_offer = null
+		if swap_offer == &"" and vision != null and (vision.aid == &"glasses" or vision.aid == &"contacts"):
+			for node: Node3D in _pickup_nodes.values():
+				var gap: Vector3 = node.global_position - local_player.global_position
+				if (node.kind == &"glasses" or node.kind == &"contacts") and Vector2(gap.x, gap.z).length() < MatchServer.PICKUP_RADIUS + 0.3 and absf(gap.y) < 2.0:
+					aid_offer = node
 	if playing and alive and exam.is_empty() and Input.is_action_just_pressed(&"spray"):
 		_try_spray()
 	near_prop = -1
@@ -492,7 +501,7 @@ func _update_stations(delta: float, playing: bool) -> void:
 			server.props.request_use(1, near_prop, look)
 		else:
 			_use_request.rpc_id(1, near_prop, look)
-	if swap_offer != &"" and playing and Input.is_action_just_pressed(&"interact"):
+	if (swap_offer != &"" or is_instance_valid(aid_offer)) and playing and Input.is_action_just_pressed(&"interact"):
 		if server != null:
 			server.request_swap(1)
 		else:
@@ -685,7 +694,7 @@ func _update_alt(playing: bool) -> void:
 	var wants := (playing and Input.is_action_just_pressed(&"scope")) or (_auto_alt and alive)
 	if not wants or not alive or round_over or is_reloading() or local_player.squinting:
 		return
-	if not def.alt in [&"detonate", &"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash", &"bank"]:
+	if not def.alt in [&"detonate", &"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash", &"bank", &"other"]:
 		return
 	var now := Time.get_ticks_msec()
 	if def.alt != &"detonate":
@@ -699,7 +708,7 @@ func _update_alt(playing: bool) -> void:
 			return
 		w["mag"] = 0 if def.alt == &"lance" else int(w["mag"]) - def.alt_cost      # predicted; _ev_ammo is the truth
 		viewmodel.set_ammo(w["mag"], def.magazine)
-		local_player.kick(def.recoil_deg * 1.6)
+		local_player.kick(def.recoil_deg * (1.0 if def.alt == &"other" else 1.6))
 		_attack_ready_msec = now + def.alt_interval_ms
 		viewmodel.attack(true)
 	elif now < _alt_ready_msec:
@@ -939,8 +948,14 @@ func _ev_aid(id: int, kind: StringName, lens_hp: int, wear_left: float, reason: 
 				# Every pair found is a different frame.
 				vision.glasses_style = randi() % VisionState.GLASSES_STYLES.size()
 				# Eyes that can no longer focus up close are given bifocals; now and then so is anyone.
-				vision.bifocal = vision.accommodation < 2.5 or randf() < 0.25
-				if vision.bifocal:
+				# Either kind of multifocal: lined bifocals or progressives, about as often as each other.
+				var multifocal: bool = vision.accommodation < 2.5 or randf() < 0.3
+				vision.progressive = multifocal and randf() < 0.5
+				vision.bifocal = multifocal and not vision.progressive
+				if vision.progressive:
+					hud.show_notice("%s PROGRESSIVES  %s D  ADD +%.2f\n%s · no line: the power builds as you look down, the low corners swim" % [VisionState.GLASSES_STYLES[vision.glasses_style],
+						VisionState.signed(vision.lens_power), VisionState.BIFOCAL_ADD_D, vision.fit_text()])
+				elif vision.bifocal:
 					hud.show_notice("%s BIFOCALS  %s D  ADD +%.2f\n%s · look down through the segment for close work" % [VisionState.GLASSES_STYLES[vision.glasses_style],
 						VisionState.signed(vision.lens_power), VisionState.BIFOCAL_ADD_D, vision.fit_text()])
 				else:
@@ -1994,6 +2009,7 @@ func _apply_debug_args() -> void:
 		vision.lens_hp = int(args.get("lens", VisionState.GLASSES_LENS_HP))
 		vision.glasses_style = int(args.get("glasses-style", 0)) % VisionState.GLASSES_STYLES.size()
 		vision.bifocal = args.has("bifocal")
+		vision.progressive = args.has("progressive")
 		vision.wear_left = VisionState.CONTACTS_SAFE_S
 		vision.lasik_clock = float(args.get("lasik-clock", 0.0))
 	if args.has("hold"):

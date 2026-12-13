@@ -541,6 +541,8 @@ func _process(delta: float) -> void:
 	elif game.swap_offer != &"":
 		var offered := Weapons.get_def(game.swap_offer)
 		_prompt.text = "E   TAKE THE %s\nyour %s stays here" % [offered.display_name, Weapons.get_def(game.loadout[int(offered.slot)]["id"]).display_name]
+	elif is_instance_valid(game.aid_offer):
+		_prompt.text = "E   SWAP TO THE %s  %s D\nyour %s stay here" % [str(game.aid_offer.kind).to_upper(), VisionState.signed(game.aid_offer.power), str(game.vision.aid)]
 	else:
 		_prompt.text = ""
 	_prompt_box.visible = _prompt.text != ""

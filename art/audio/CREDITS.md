@@ -21,6 +21,10 @@ Used for: OPIA-GUN: mid pistol, 12 rounds
 
 Edits: Glock shot trimmed to 0.5 s; M9 shot low-passed at 350 Hz layered under it for body.
 
+## shot_occluder.wav, shot_flipper.wav
+Made from this project's own shot_dilator.wav (pitched down 22 %, low-passed) and shot_ishihara.wav
+(pitched up 16 %); see those entries for the recordings behind them.
+
 ## shot_nystag.wav
 
 Used for: THE NYSTAGMATIC: six-shot revolver, slow and heavy

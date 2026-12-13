@@ -547,7 +547,7 @@ func request_alt(id: int, aim: Vector3) -> void:
 			if r["shooter"] == id:
 				_explode(r, r["pos"])
 		return
-	if not def.alt in [&"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash", &"bank"] or now < int(s["next_attack"]):
+	if not def.alt in [&"overdose", &"airblast", &"slug", &"flash", &"lance", &"kick", &"plate", &"mine", &"dash", &"bank", &"other"] or now < int(s["next_attack"]):
 		return
 	var w: Dictionary = s["weapons"][s["held"]]
 	if int(w["mag"]) < def.alt_cost:
@@ -614,6 +614,11 @@ func request_alt(id: int, aim: Vector3) -> void:
 		_hitscan(id, def, origin, aim, 0.0, true, true)
 	elif def.alt == &"bank":
 		_hitscan(id, def, origin, aim, 0.0, true, false, 1)
+	elif def.alt == &"other":
+		# The other barrel: the same shot, aimed at the other eye.
+		var other: WeaponDef = def.duplicate()
+		other.conditions = def.alt_conditions
+		_hitscan(id, other, origin, aim, float(from["speed"]))
 	elif def.alt == &"slug":
 		_tap("attack", {"who": id, "weapon": def.id, "pos": origin, "alt": true})
 		_fire_bolts(id, def, origin, aim, true)
@@ -1494,6 +1499,25 @@ func request_swap(id: int) -> void:
 		_add_pickup(old["id"], at, 0, 0.0, -1)
 		pickups[_next_pickup_id - 1]["ammo"] = [old["mag"], old["reserve"]]
 		_send_weapons(id, s)
+		return
+	# No gun to swap: eyewear swaps the same way. What was worn is left where the other pair lay,
+	# as it was (lens damage, hours in the eye, power). Surgery cannot be taken off.
+	if s["aid"] != &"glasses" and s["aid"] != &"contacts":
+		return
+	for pid: int in pickups:
+		var p: Dictionary = pickups[pid]
+		var at: Vector3 = p["pos"]
+		if not (p["kind"] in [&"glasses", &"contacts"]) or Vector2(pos.x - at.x, pos.z - at.z).length() >= PICKUP_RADIUS + 0.3 or absf(pos.y - at.y) >= 2.0:
+			continue
+		var was := [s["aid"], s["lens_hp"], s["worn_s"], s["lens_power"]]
+		var kind: StringName = p["kind"]
+		var lens_hp: int = p["lens_hp"]
+		var worn_s: float = p["worn_s"]
+		var power: float = p["power"]
+		_take_pickup(pid, now)
+		_set_aid(id, kind, lens_hp, worn_s, &"fitted", power)
+		_add_pickup(was[0], at, was[1], was[2], -1, was[3])
+		s["no_pickup_until"] = now + 1500
 		return
 
 
