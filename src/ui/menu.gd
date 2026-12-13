@@ -675,7 +675,7 @@ func _page_settings() -> Control:
 		check.add_theme_font_size_override("font_size", 14)
 		check.toggled.connect(func(on: bool) -> void: Prefs.put(spec[1], on))
 		col.add_child(check)
-	col.add_child(_dim_label("Keys:  WASD move · SHIFT sprint · CTRL crouch · Q squint · E use\nR reload · G drop your aid · T spray · 1 2 3 weapons · TAB scores\nController:  sticks move and look · RT fire · LT second fire · A jump · B crouch · X reload · Y use\nLB squint · RB next weapon · click left stick sprint · d-pad weapons, down drops your aid · in menus a stick moves the pointer, A clicks"))
+	col.add_child(_dim_label("Keys:  WASD move · SHIFT sprint · ALT walk slowly · CTRL crouch · Q squint · E use\nR reload · G drop your aid · T spray · 1 2 3 weapons · TAB scores\nController:  sticks move and look · RT fire · LT second fire · A jump · B crouch · X reload · Y use\nLB squint · RB next weapon · click left stick sprint · d-pad weapons, down drops your aid · in menus a stick moves the pointer, A clicks"))
 	return box
 
 

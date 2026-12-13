@@ -117,6 +117,7 @@ class Overlay extends Control:
 	var line: Array = []
 	## The nearest vision aid while the eye is bare: [world position, label, colour], or empty.
 	var waypoint: Array = []
+	var more_waypoints: Array = []
 
 	func _process(delta: float) -> void:
 		hit_flash = maxf(0.0, hit_flash - delta * 4.0)
@@ -164,6 +165,12 @@ class Overlay extends Control:
 			draw_string(font, at, n[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 26, col)
 		if camera != null and not waypoint.is_empty():
 			_draw_waypoint(font)
+		if camera != null:
+			var first := waypoint
+			for extra: Array in more_waypoints:
+				waypoint = extra
+				_draw_waypoint(font)
+			waypoint = first
 		if camera != null:
 			for h: Array in hurts:
 				# Angle to the attacker relative to where we are looking, tracked live.
@@ -587,7 +594,7 @@ func _build_pause(root: Control) -> void:
 	_clear_check = clear
 	col.add_child(clear)
 	col.add_child(_label(
-		"WASD move   SPACE jump (x2)   SHIFT sprint\nCTRL crouch / slide   Q squint   G drop aid\n"
+		"WASD move   SPACE jump (x2)   SHIFT sprint   ALT walk slowly\nCTRL crouch / slide   Q squint   G drop aid\n"
 		+ "LMB attack   R reload   1 2 3 weapons\n\n"
 		+ "TEST KEYS (look at each eye condition)\nF1 corrected on/off   F2 myopia   F3 astigmatism\n"
 		+ "F4 diplopia   F5 glaucoma   F6 dilation   F7 dazzle   F8 clear", C_DIM, 13))
@@ -828,6 +835,7 @@ func _process(delta: float) -> void:
 	_overlay.waypoint = game.nearest_aid()
 	if _overlay.waypoint.is_empty() and game.objective_view != null:
 		_overlay.waypoint = game.objective_view.waypoint()
+	_overlay.more_waypoints = game.objective_view.pitch_marks() if game.objective_view != null else []
 	_overlay.reload = game.reload_progress() if game.is_reloading() else -1.0
 	if w.is_melee():
 		_ammo.text = ""

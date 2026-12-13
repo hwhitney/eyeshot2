@@ -253,8 +253,8 @@ for i, (kind, x, y, yaw) in enumerate(CARS):
     car(f"Car{i}", x, y, yaw, kind)
 
 # ---- usable things: pallet trucks to ride, fire points, the forklift (above), an opened crate (above) ----
-for i, (x, y, yaw) in enumerate(((-90.5, -5.6, 20), (-66.5, 9.6, -60), (-57.6, -3.9, 100), (46.5, 8.9, 10), (71.6, -7.6, 140))):
-    model(f"PalletJack{i}", "pallet_jack", x, y, 0.0, yaw, parent="Props")
+# (No pallet jacks placed here: the five in play are put out by the rules, objectives.gd, so every
+# jack on this level handles the same way.)
 # a fire point hangs on a face; yaw is the way it looks (0 south, 90 east, 180 north, -90 west)
 for i, (x, y, yaw) in enumerate(((-83.0, L.HY - 0.06, 0), (-83.0, -L.HY + 0.06, 180), (L.HX1 + L.HT + 0.06, 7.0, 90),
                                  (83.4, -L.CON + 0.06, 180), (L.SHOP_X0 - 0.46, 13.0, -90), (L.MX0 - 0.06, -12.0, -90))):

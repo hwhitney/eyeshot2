@@ -26,6 +26,7 @@ var _studs: MultiMeshInstance3D
 var _studs_for := 0
 var _routes: Array = []
 var _m_show := 0.0
+var _choice_told := false
 var _install_index := -1
 var _leg_seen := 0
 var _spot_seen := -2
@@ -456,7 +457,10 @@ func _process(delta: float) -> void:
 				var crate: Node3D = cargo.get_node_or_null("Crate")
 				if crate != null:
 					var parts := ["Lid", "PanelN", "PanelE", "PanelS", "PanelW"]
-					var falls := [Vector3(-2.2, 0, 0), Vector3(-1.5, 0, 0), Vector3(0, 0, -1.5), Vector3(1.5, 0, 0), Vector3(0, 0, 1.5)]
+					# The lid and three sides come down onto the floor; the back one only leans, as there is
+					# usually a wall behind. Once it is all off, the packing is cleared away.
+					var falls := [Vector3(-1.9, 0, 0), Vector3(-1.5, 0, 0), Vector3(0, 0, -1.5), Vector3(0.1, 0, 0), Vector3(0, 0, 1.5)]
+					var cleared := stage >= Objectives.TEST or unpacked
 					for i in parts.size():
 						var part: Node3D = crate.find_child(parts[i], true, false)
 						if part == null:
@@ -464,7 +468,7 @@ func _process(delta: float) -> void:
 						if not part.has_meta("rest"):
 							part.set_meta("rest", part.rotation)
 						part.rotation = (part.get_meta("rest") as Vector3) + falls[i] * smoothstep(float(i) / 5.0, float(i + 1) / 5.0, open)
-						part.visible = not (unpacked and stage == Objectives.HAUL_2)       # the packing stays behind when it is moved
+						part.visible = not cleared
 					var pallet: Node3D = crate.find_child("Pallet", true, false)
 					if pallet != null:
 						pallet.visible = stage < Objectives.TEST
@@ -486,11 +490,12 @@ func _process(delta: float) -> void:
 			# Whoever has the handle walks slowly; and violet sees perfectly beside the load.
 			var cart: Vector3 = _cart.global_position
 			if int(st["hauler"]) == me and game.local_player != null and stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
-				game.local_player.speed_scale = minf(game.local_player.speed_scale, 0.42)
-				game.local_player.glide = 5.0                      # a slow, even walk: you and the load move as one
+				# The same jack as the loose ones, with the kiosk on its forks: far slower, heavier to get
+				# going, and it keeps rolling when you let off.
+				game.local_player.vehicle_top = 4.4
+				game.local_player.vehicle_load = 1.0
 			elif _my_jack() >= 0 and game.local_player != null:
-				game.local_player.speed_scale = 1.55               # riding: quicker than running, slow to turn and stop
-				game.local_player.glide = 7.0
+				game.local_player.vehicle_top = 16.0               # the first game's jack: momentum, coasting, wide corners
 			_show_sticker()
 			if side == 0 and Vector2(at.x - cart.x, at.z - cart.z).length() < 6.0:
 				clear = true
@@ -567,6 +572,10 @@ func hud_text() -> String:
 			elif stage == Objectives.DRIVE:
 				var driver := int(st["hauler"])
 				doing = "nobody is driving the truck" if driver == 0 else ("YOU are driving" if driver == me else "%s is driving" % (str(Net.players[driver]["name"]) if Net.players.has(driver) else "someone"))
+			elif stage == Objectives.HAUL_2 and st.get("unpacked", false) and side == 0 and int(st.get("docked", -2)) == -1:
+				doing = "THE LIGHT IS TOO POOR HERE: %s" % ("walk your pallet jack up to the kiosk" if _my_jack() >= 0 else "fetch a pallet jack and move it to another pitch")
+			elif stage == Objectives.HAUL_2 and st.get("unpacked", false) and side == 0:
+				doing = "THE LIGHT WAS TOO POOR: pull it to another pitch"
 			elif stage in [Objectives.HAUL_1, Objectives.HAUL_2] and int(st.get("docked", -2)) == -1:
 				if side == 0:
 					doing = "walk your pallet jack up to the crate" if _my_jack() >= 0 else "NO PALLET JACK UNDER IT: fetch one"
@@ -733,6 +742,7 @@ func _show_jacks(delta: float) -> void:
 			node.global_position = feet + node.global_transform.basis.z * 0.25
 		else:
 			var to: Vector3 = list[i][0]
+			to.y = _floor_under(to)
 			node.global_position = to if node.global_position.distance_to(to) > 6.0 else node.global_position.lerp(to, minf(1.0, delta * 8.0))
 			node.rotation.y = lerp_angle(node.rotation.y, float(list[i][1]), minf(1.0, delta * 8.0))
 		var went := (node.global_position - was).dot(node.global_transform.basis.z)
@@ -796,7 +806,7 @@ func use_prompt() -> String:
 	if stage == Objectives.TEST and Net.team_of(me) == 0 and st.get("sticker", Vector3.INF) == Vector3.INF and is_instance_valid(_install) and near < 4.0:
 		var local: Vector3 = _install.global_transform.affine_inverse() * game.local_player.global_position
 		var ok: bool = absf(local.x) <= Objectives.STICKER_SIDE and -local.z >= Objectives.STICKER_NEAR and -local.z <= Objectives.STICKER_FAR
-		return "PUT THE FLOOR STICKER DOWN HERE" if ok else "STICKER: stand about a metre in front of the screen"
+		return "PUT THE FLOOR STICKER DOWN HERE" if ok else "STICKER: stand in front of the screen"
 	var free := _free_jack()
 	var loose := ""
 	if float(free[1]) < Objectives.JACK_GRAB:
@@ -814,7 +824,7 @@ func use_prompt() -> String:
 			return "DRIVE THE TRUCK"
 	if stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 		if int(st["hauler"]) == me:
-			return "LET GO OF THE PALLET JACK" + ("   (get behind it and push it onto the lift)" if st.get("push", false) else "")
+			return "LET GO OF THE PALLET JACK" + ("   (get behind it and push it onto the lift)" if st.get("push", false) else "   ·   hold ALT to go slower")
 		if int(st["hauler"]) == 0 and near < Objectives.JACK_GRAB:
 			return "TAKE THE PALLET JACK   (walk the marked route and it follows)"
 	elif stage == Objectives.UNPACK:
@@ -853,6 +863,31 @@ func map_data() -> Dictionary:
 	return {"routes": _routes, "full": st.get("full", false), "stage": int(st["stage"]), "cargo": _cart.global_position,
 		"prog": float(st["prog"]), "me": game.local_player.global_position, "yaw": game.local_player.rotation.y,
 		"mates": mates, "block": int(st["block"]) > 0, "side": Net.team_of(me), "jacks": _jack_spots(), "spots": _pitch_spots(), "branches": _pitch_ways()}
+
+
+## The floor under a jack left standing, so it sits on its wheels wherever it was dropped.
+func _floor_under(at: Vector3) -> float:
+	var ask := PhysicsRayQueryParameters3D.create(at + Vector3(0, 0.7, 0), at + Vector3(0, -1.5, 0), 1)
+	var hit := game.get_world_3d().direct_space_state.intersect_ray(ask)
+	return (hit["position"] as Vector3).y if not hit.is_empty() else at.y
+
+
+## While the load waits at the fork: a marker over every pitch it could go to, so the choice is plain.
+func pitch_marks() -> Array:
+	var marks: Array = []
+	if _mode != "payload" or st.is_empty() or not st.get("choosing", false) or Net.team_of(multiplayer.get_unique_id()) != 0:
+		_choice_told = false
+		return marks
+	if not game.level.has_method(&"payload_installs"):
+		return marks
+	var homes: Array = game.level.payload_installs()
+	var names: Array = game.level.install_names()
+	for i: int in st.get("open", []):
+		marks.append([(homes[i] as Transform3D).origin, "PITCH: %s" % str(names[i]), Color.WHITE])
+	if not _choice_told:
+		_choice_told = true
+		game.hud.show_notice("YOUR CHOICE: pull it to whichever pitch you like   (%d open)" % marks.size())
+	return marks
 
 
 func _pitch_ways() -> Array:

@@ -130,8 +130,9 @@ func _initialize() -> void:
 	var h2: PackedVector3Array = route[2]
 	var install: Transform3D = level.payload_install()
 	var fork: Vector3 = h2[h2.size() - 1]
-	_report("the three lines join end to start, and HAUL 2 ends at a fork in the concourse",
-		h1[h1.size() - 1].distance_to(dr[0]) < 0.01 and dr[dr.size() - 1].distance_to(h2[0]) < 0.01 and fork.x > 53.0 and fork.x < 91.5 and absf(fork.z) < 4.5,
+	# (the optician's: x 76.4 to 99.4, z -19.4 to -5.4; its door is in the concourse wall, x 80.5 to 87.5)
+	_report("the three lines join end to start, and HAUL 2 ends at a fork just inside the optician's door",
+		h1[h1.size() - 1].distance_to(dr[0]) < 0.01 and dr[dr.size() - 1].distance_to(h2[0]) < 0.01 and fork.x > 80.5 and fork.x < 87.5 and fork.z < -5.4 and fork.z > -8.5,
 		"gaps %.3f, %.3f; the fork is at %s" % [h1[h1.size() - 1].distance_to(dr[0]), dr[dr.size() - 1].distance_to(h2[0]), fork])
 
 	# 4b. The install spots: four of them, a name and a branch from the fork for each.
@@ -156,8 +157,12 @@ func _initialize() -> void:
 		for pt in br:
 			if absf(pt.y) > 0.02:
 				flat = false
-		_report("the branch to %s starts exactly at the fork, ends at the middle of the spot, and is 8 to 30 m long" % names[i],
-			br.size() >= 2 and br[0] == fork and br[br.size() - 1].distance_to(x.origin) < 0.01 and flat and length >= 8.0 and length <= 30.5,
+		var in_shop := true
+		for pt in br:
+			if pt.x < 76.4 or pt.x > 99.4 or pt.z > -5.4 or pt.z < -19.4:
+				in_shop = false
+		_report("the branch to %s starts exactly at the fork, ends at the middle of the spot, is 5 to 20 m long, and never leaves the shop" % names[i],
+			br.size() >= 2 and br[0] == fork and br[br.size() - 1].distance_to(x.origin) < 0.01 and flat and length >= 5.0 and length <= 20.0 and in_shop,
 			"%.1f m in %d points, to %s" % [length, br.size(), x.origin])
 		# the kiosk stands square on the floor; nothing within 1.7 m of its screen, at knee, chest and head height; and where
 		# the customer stands (1.25 m in front) there is floor and elbow room
@@ -178,12 +183,12 @@ func _initialize() -> void:
 	for i in 4:
 		for k in range(i + 1, 4):
 			apart = minf(apart, (installs[i] as Transform3D).origin.distance_to((installs[k] as Transform3D).origin))
-			# the branches part early: 6 m along, any two are already going different ways
+			# the branches part early: 2.6 m along (where the way somebody walks decides it), any two are already well apart
 	var spread := 99.0
 	for i in 4:
 		for k in range(i + 1, 4):
-			spread = minf(spread, _point_along(branches[i], 6.0).distance_to(_point_along(branches[k], 6.0)))
-	_report("the spots are well apart, and the branches have parted 6 m from the fork", apart > 6.0 and spread > 1.0, "nearest two spots %.1f m apart; branches %.1f m apart at 6 m" % [apart, spread])
+			spread = minf(spread, _point_along(branches[i], 2.6).distance_to(_point_along(branches[k], 2.6)))
+	_report("the spots are well apart, and the branches have parted 2.6 m from the fork", apart > 6.0 and spread > 1.2, "nearest two spots %.1f m apart; branches %.1f m apart at 2.6 m" % [apart, spread])
 
 	var sharpest := 0.0
 	for line: PackedVector3Array in [h1, h2] + branches:
@@ -256,6 +261,31 @@ func _initialize() -> void:
 		and (above["position"] as Vector3).y - bed.y >= 2.6,
 		"a look in through the back reaches %.1f m; %.2f m of head room over the deck" % [(into["position"] as Vector3).distance_to(low) if not into.is_empty() else -1.0,
 			((above["position"] as Vector3).y - bed.y) if not above.is_empty() else -1.0])
+	# 6b. The cab: glazed, and hollow where the driver is. A shot through the windscreen or either door window
+	# reaches the driver's head and chest; the doors, the nose, the back and the roof stop one; and the driver
+	# has a floor to stand on at the seat (robots at the wheel are put on whatever is under them).
+	var seat: Vector3 = truck.global_transform * (load("res://src/game/objectives.gd").CAB_SEAT as Vector3)
+	var head := seat + Vector3(0, 1.78, 0)
+	var chest := seat + Vector3(0, 1.4, 0)
+	var under_seat := _ray(seat + Vector3(0, 0.6, 0), seat - Vector3(0, 1.2, 0))
+	var open_ways: PackedStringArray = []
+	for way: Array in [["the windscreen", fwd * 12.0 + Vector3(0, -0.6, 0)], ["the windscreen from the left", fwd * 10.0 - right * 6.0], ["the windscreen from the right", fwd * 10.0 + right * 5.0],
+			["the driver's window", -right * 9.0 + fwd * 0.3], ["the far window", right * 9.0 + fwd * 0.3], ["the far window from ahead", right * 8.0 + fwd * 4.0]]:
+		for target: Vector3 in [head, chest + Vector3(0, 0.3, 0)]:
+			var from: Vector3 = Vector3(head.x, head.y, head.z) + (way[1] as Vector3)
+			var stop := _ray(from, target)
+			if not stop.is_empty() and stop["collider"] == body:
+				open_ways.append("%s is shut (%s)" % [way[0], (truck.global_transform.affine_inverse() * (stop["position"] as Vector3)).snapped(Vector3.ONE * 0.01)])
+	var shut_ways: PackedStringArray = []
+	for way: Array in [["the driver's door", seat + Vector3(0, 0.9, 0) - right * 8.0, seat + Vector3(0, 0.9, 0)], ["the far door", seat + Vector3(0, 0.9, 0) + right * 8.0, seat + Vector3(0, 0.9, 0)],
+			["the nose", seat + Vector3(0, 0.9, 0) + fwd * 8.0, seat + Vector3(0, 0.9, 0)], ["the roof", head + Vector3(0, 6.0, 0), head],
+			["the back", head - fwd * 9.0 + Vector3(0, 0.2, 0), head], ["the quarter panel", head - right * 6.0 - fwd * 5.0, head]]:
+		var stop := _ray(way[1], way[2])
+		if stop.is_empty() or stop["collider"] != body or (stop["position"] as Vector3).distance_to(way[2]) < 0.3:
+			shut_ways.append("%s lets a shot through" % way[0])
+	_report("the cab is glazed: shots reach the driver through the windscreen and both door windows, and its metal stops them",
+		open_ways.is_empty() and shut_ways.is_empty() and not under_seat.is_empty() and under_seat["collider"] == body and absf((under_seat["position"] as Vector3).y - seat.y) < 0.02,
+		", ".join(open_ways + shut_ways) if open_ways.size() + shut_ways.size() > 0 else "the driver's feet at y %.2f, head at y %.2f" % [seat.y, head.y])
 	_report("the bed point is well inside the box", (bed - low).dot(fwd) > 2.5 and (bed - low).dot(fwd) < 5.5, "%.1f m in from the middle of the lift" % (bed - low).dot(fwd))
 
 	# 7. The drive: the truck's whole body, put at each point of its path and turned the way the path runs, touches nothing.

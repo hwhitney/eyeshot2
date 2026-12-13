@@ -72,6 +72,22 @@ var shudder := 0.0
 var fov_punch := 0.0
 var squinting := false
 var sprinting := false
+var walking := false
+## On a pallet jack the feet do not decide where we go: it is a vehicle with momentum, as in the first
+## Eye-Shot. Forward and back only, along where we look (you steer by looking); it spools up, coasts
+## when you let go, runs wide in a corner, and a load on the forks makes all of that heavier.
+## Set every frame by whatever we are riding or pulling; 0 is on foot.
+var vehicle_top := 0.0           ## top speed unladen, m/s
+var vehicle_load := 0.0          ## 1 with the kiosk on the forks
+const VEH_SPOOL := 1.5           ## thrust per metre a second of top speed (24 at the first game's 16)
+const VEH_DRAG_DRIVE := 0.6
+const VEH_DRAG_COAST := 1.8
+const VEH_GRIP := 0.6            ## under 1: weak sideways bite, so it understeers
+const VEH_LOAD_INERTIA := 0.40
+const VEH_LOAD_TOP := 0.28
+const VEH_CRASH_SPEED := 5.0
+const WALK_FACTOR := 0.4
+const WALK_ACCEL := 9.0
 var crouching := false
 var sliding := false
 
@@ -143,8 +159,30 @@ func _physics_process(delta: float) -> void:
 		if squinting:
 			speed *= SQUINT_SPEED_FACTOR
 		speed *= speed_scale
-		if glide > 0.0:
-			horizontal = horizontal.move_toward(wish * RUN_SPEED * speed_scale, (glide if wish != Vector3.ZERO else glide * 0.5) * delta)
+		# Held ALT: a slow, even walk, for lining things up and for moving a load without jerking it.
+		walking = active and Input.is_action_pressed(&"walk") and not sliding
+		if vehicle_top > 0.0:
+			var ahead := -global_transform.basis.z
+			ahead.y = 0.0
+			ahead = ahead.normalized()
+			var push := ahead * -input.y * (0.5 if walking else 1.0)
+			var inertia := 1.0 + vehicle_load * VEH_LOAD_INERTIA
+			var thrust := VEH_SPOOL * vehicle_top / inertia
+			var driven := absf(input.y) > 0.1
+			if driven:
+				var pace := horizontal.length()
+				if pace > 1.0:
+					var heading := horizontal / pace
+					var along := push.dot(heading)
+					horizontal += (heading * along + (push - heading * along) * VEH_GRIP) * thrust * delta
+				else:
+					horizontal += push * thrust * delta
+			horizontal *= maxf(0.0, 1.0 - (VEH_DRAG_DRIVE if driven else VEH_DRAG_COAST / inertia) * delta)
+			horizontal = horizontal.limit_length(vehicle_top / (1.0 + vehicle_load * VEH_LOAD_TOP))
+		elif walking and glide <= 0.0:
+			horizontal = horizontal.move_toward(wish * RUN_SPEED * WALK_FACTOR * speed_scale, WALK_ACCEL * delta)
+		elif glide > 0.0:
+			horizontal = horizontal.move_toward(wish * RUN_SPEED * speed_scale * (0.55 if walking else 1.0), (glide if wish != Vector3.ZERO else glide * 0.5) * delta)
 		elif wish != Vector3.ZERO:
 			horizontal = wish * speed          # instant acceleration
 		else:
@@ -181,6 +219,12 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	velocity.x -= _shove.x + carry.x + ride.x
 	velocity.z -= _shove.z + carry.z + ride.z
+	# Into a wall at speed: it bounces back a little and most of the momentum is gone.
+	if vehicle_top > 0.0 and is_on_wall() and horizontal.length() > VEH_CRASH_SPEED \
+			and Vector2(velocity.x, velocity.z).length() < horizontal.length() * 0.6 and horizontal.normalized().dot(get_wall_normal()) < -0.6:
+		velocity.x = horizontal.x * -0.18
+		velocity.z = horizontal.z * -0.18
+		Sfx.play(&"step", Vector3.INF, -4.0, 0.3)
 	_shove = _shove.move_toward(Vector3.ZERO, (26.0 if is_on_floor() else 9.0) * delta)
 	_update_view(delta)
 

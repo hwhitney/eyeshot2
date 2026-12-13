@@ -8,7 +8,7 @@ const USE_RANGE := 2.8
 const KINDS := {
 	&"extinguisher": ["SET OFF THE EXTINGUISHER\nfills the aisle with a cloud nobody sees through", 22.0],
 	&"forklift": ["SEND THE FORKLIFT\nit charges ahead and flattens whoever is in the way", 12.0],
-	&"jack": ["RIDE THE PALLET TRUCK\nit rolls the way you are facing · jump to get off", 1.4],
+	&"jack": ["RIDE THE PALLET JACK\nit rolls the way you are facing · jump to get off", 1.4],
 	&"desk": ["CHECK THE CAMERAS\nshows you everyone through the walls for a moment", 40.0],
 	&"cabinet": ["SEARCH THE LOCKER\nthere may be something useful in it", 40.0],
 	&"crate": ["RUMMAGE IN THE CRATE\nsomebody left kit in here", 30.0],

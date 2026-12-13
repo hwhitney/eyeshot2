@@ -9,6 +9,7 @@ const KEYS := {
 	&"move_right": [KEY_D],
 	&"jump": [KEY_SPACE],
 	&"sprint": [KEY_SHIFT],
+	&"walk": [KEY_ALT],      # held: a slow, even walk
 	&"crouch": [KEY_CTRL],   # not C: exam letters must stay off the movement keys
 	&"squint": [KEY_Q],
 	&"interact": [KEY_E],

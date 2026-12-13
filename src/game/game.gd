@@ -133,7 +133,7 @@ var _alt_ready_msec := 0
 var bolt_axis := 0.0
 var bolt_spread := 0.0
 var _flex_clock := 0.0
-const FLEX_PERIOD_S := 2.17        # one full breath of the line, wide to narrow and back
+const FLEX_PERIOD_S := 5.6         # one full breath of the line, wide to narrow and back: slow enough to pick your moment
 const AXIS_TURN_DEG_S := 150.0    # how fast right mouse turns it
 var _spray_ready := 0
 var _spray_last: Dictionary = {}     # server: peer id -> when they last sprayed
@@ -646,6 +646,8 @@ func _update_spin(playing: bool, delta: float) -> void:
 		_spin = 0.0
 	local_player.speed_scale = def.move_scale if _spin > 0.0 else 1.0
 	local_player.glide = 0.0
+	local_player.vehicle_top = 0.0
+	local_player.vehicle_load = 0.0
 	viewmodel.set_spin(_spin)
 
 

@@ -351,7 +351,7 @@ const TRUCK_BACK_SPEED := 1.0    ## orange rolling a driverless truck back
 const PUSH_BACK_SPEED := 0.5     ## orange shoving the pallet jack back
 const PUSH_CLEAR := 6.0          ## no violet this near, or orange cannot shove it
 const CAB_DOOR := Vector3(-2.1, 0.0, -7.7)      ## in the truck's own space: beside the driver's door
-const CAB_SEAT := Vector3(-0.45, 1.05, -7.7)    ## and where the driver sits
+const CAB_SEAT := Vector3(-0.55, 0.40, -7.7)    ## and where the driver's feet are, in the cab's well: the head is at window height (delivery.gd's CAB_FEET)
 const CAB_REACH := 2.6
 const SPAWN_CLEAR := 20.0        ## nobody comes back in this near the kiosk
 const TRUCK_ESCORT := 9.0        ## violet must be this near the truck for it to roll
@@ -472,9 +472,9 @@ func relocate() -> void:
 	_note("THE LIGHT IS TOO POOR AT %s: MOVE IT TO ANOTHER PITCH  +%d s" % [str(game.level.install_names()[_spot]), int(RELOCATE_BONUS_S)])
 
 
-const STICKER_NEAR := 0.8        ## metres in front of the screen, at the least
-const STICKER_FAR := 1.7
-const STICKER_SIDE := 0.5
+const STICKER_NEAR := 0.5        ## metres in front of the screen, at the least
+const STICKER_FAR := 2.4
+const STICKER_SIDE := 1.1
 const STICKER_STAND := 0.75      ## stand this near it to take the test
 
 
@@ -632,6 +632,7 @@ func _place_jacks() -> void:
 		var want := on + Vector3(cos(yaw), 0.0, -sin(yaw)) * float(spot[2])
 		var snapped := NavigationServer3D.map_get_closest_point(map, want)
 		var home := snapped if snapped.distance_to(want) < 2.0 and snapped.length() > 0.01 else on
+		home.y = on.y                    # the walkable mesh floats a little above the floor; the jack must not
 		_jacks.append({"home": home, "home_yaw": yaw, "pos": home, "yaw": yaw, "holder": 0, "idle": 0.0, "held_s": 0.0})
 
 
@@ -858,7 +859,8 @@ func _advance(to: int) -> void:
 		_leg_n += 1
 	if to in [UNPACK, TEST] and _docked >= 0:
 		# Set down at the shop: the jack is pulled out and left beside it.
-		_jacks[_docked]["pos"] = cart_pos() + Vector3(1.6, 0.0, 1.2)
+		_jacks[_docked]["pos"] = (install_xform() * Vector3(1.5, 0.0, -1.7)) if _full else cart_pos() + Vector3(1.6, 0.0, 1.2)
+		_jacks[_docked]["yaw"] = install_xform().basis.get_euler().y + 0.5
 		_drop_jack(_docked)
 		_docked = -1
 	if to in [DRIVE, HAUL_2, UNPACK]:
@@ -898,7 +900,7 @@ func use(id: int) -> void:
 		return
 	if side == 0 and stage == TEST and _sticker == Vector3.INF:
 		if sticker_spot_ok(at):
-			_sticker = Vector3(at.x, install_xform().origin.y, at.z)
+			_sticker = install_xform() * Vector3(0.0, 0.0, -1.1)     # squarely in front of the screen, wherever they stood
 			_note("THE FLOOR STICKER IS DOWN: STAND ON IT AND RUN THE TEST", 0)
 		return
 	if hauling and _near(at, cart_pos(), JACK_GRAB) and (_docked >= 0 or _jacks.is_empty()) and _hauler == 0:
