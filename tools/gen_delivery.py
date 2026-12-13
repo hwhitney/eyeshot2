@@ -126,7 +126,7 @@ def car(name, x, y, yaw, kind="car"):
         lsolid(name + "Screen", x, y, 0.0, yaw, (-0.97, 1.3, 1.25), (0.97, 1.9, 2.2))
 
 
-OWN = ("hall", "yard", "street", "mall", "backdrop", "truck", "tail_lift", "kiosk_crate", "car", "van")
+OWN = ("hall", "yard", "street", "mall", "installs", "backdrop", "truck", "tail_lift", "kiosk_crate", "car", "van")
 YARD = ("container", "drum")
 WARE = ("pallet_jack", "pallets", "open_crate", "extinguisher", "forklift")
 header = ['[gd_scene format=3]\n', '[ext_resource type="Script" path="res://levels/delivery/delivery.gd" id="1"]',
@@ -141,7 +141,7 @@ nodes.append(f'''[node name="Delivery" type="Node3D"]
 script = ExtResource("1")
 bounds = AABB({XW - 2:g}, -3, -{L.YB + 2.6:g}, {XE - XW + 4:g}, 24, {2 * L.YB + 5.2:g})
 ''')
-for holder in ("Parts", "Boxes", "Crates", "Cars", "Props", "Spawns", "Pickups", "Stations", "Places", "Route", "Lamps"):
+for holder in ("Parts", "Boxes", "Crates", "Cars", "Props", "Spawns", "Pickups", "Stations", "Places", "Route", "Lamps", "Installs", "InstallLamps", "Closed"):
     nodes.append(f'[node name="{holder}" type="Node3D" parent="."]\n')
 nodes.append('[node name="Solid" type="StaticBody3D" parent="."]\n')
 
@@ -160,10 +160,39 @@ for i, lamp in enumerate(L.LAMPS):
     marker("Lamps", f"{lamp['kind']}_{i}", x, y, z, 0, {"color": f'"{lamp["color"]}"', "energy": f'{lamp["energy"]:g}',
                                                           "reach": f'{lamp["range"]:g}', "angle": f'{lamp["angle"]:g}'})
 
-# ---- the route: three lines of markers, read in name order by delivery.gd ----
-for prefix, line in (("h1", L.ROUTE_H1), ("dr", L.ROUTE_DR), ("h2", L.ROUTE_H2)):
+# ---- the route: three lines of markers, read in name order by delivery.gd; then a branch from the fork (where
+# HAUL 2 ends) to each of the four install spots ----
+for prefix, line in (("h1", L.ROUTE_H1), ("dr", L.ROUTE_DR), ("h2", L.ROUTE_H2)) + tuple((f"b{i}", b) for i, b in enumerate(L.BRANCHES)):
     for i, (x, y) in enumerate(line):
         marker("Route", f"{prefix}_{i:02d}", x, y, 0.0)
+
+# ---- the install spots: where a kiosk stands at each (facing along its -Z), the parts delivery.gd switches from
+# round to round, the lights it makes for them, and the collision of what stands on a spot that is not on offer ----
+for i, (name, (x, y), yaw) in enumerate(L.INSTALLS):
+    marker("Installs", f"spot_{i}", x, y, 0.0, yaw, {"title": f'"{name}"'})
+model("InstallParts", "installs", parent=".")
+
+
+def vec(p):
+    return "Vector3(%g, %g, %g)" % tuple(g(*p))
+
+
+for lamp in L.SPOT_LAMPS:
+    x, y, z = lamp["at"]
+    meta = {"kind": f'"{lamp["kind"]}"', "color": f'"{lamp["color"]}"', "energy": f'{lamp["energy"]:g}', "reach": f'{lamp["range"]:g}', "angle": f'{lamp["angle"]:g}'}
+    if lamp["aim"]:
+        meta["aim"] = vec(lamp["aim"])
+    if lamp["aim_bad"]:
+        meta["aim_bad"] = vec(lamp["aim_bad"])
+    marker("InstallLamps", lamp["name"], x, y, z, 0, meta)
+for i, boxes in enumerate(L.CLOSED):
+    nodes.append(f'[node name="Closed{i}" type="StaticBody3D" parent="Closed"]\ncollision_layer = 0\ncollision_mask = 0\n')
+    for k, (lo, hi) in enumerate(boxes):
+        size = [abs(b - a) for a, b in zip(lo, hi)]
+        c = g(*[(a + b) / 2 for a, b in zip(lo, hi)])
+        sid = f"box{len(shapes)}"
+        shapes.append(f'[sub_resource type="BoxShape3D" id="{sid}"]\nsize = Vector3({size[0]:g}, {size[2]:g}, {size[1]:g})\n')
+        nodes.append(f'[node name="c{i}_{k}" type="CollisionShape3D" parent="Closed/Closed{i}"]\ntransform = {fmt(ry(0), c)}\nshape = SubResource("{sid}")\ndisabled = true\n')
 
 # ---- the truck: at the start of its drive, tail to the roller door. delivery.gd gives it its collision ----
 TX, TY = L.TRUCK_START
@@ -262,7 +291,7 @@ for name, (x, y, z) in (
 
 # Stations face along their -Z. Yaw 0 looks north; 180 looks south.
 IX, IY = L.INSTALL
-marker("Stations", "kiosk_install", IX, IY, 0.0, 180)        # the install bay: back to the optician's north wall, looking down the shop
+marker("Stations", "kiosk_install", IX, IY, 0.0, 180)        # install spot 0: back to the optician's north wall, looking down the shop
 marker("Stations", "prk_A", -86.0, -13.2, 0.0, 0)            # in the warehouse's south aisle
 marker("Stations", "lasik_A", 19.0, -10.0, 0.0, 0)           # in the forecourt south of the road
 

@@ -4,11 +4,14 @@ extends SceneTree
 ## Checks that the level holds everything in; that every spawn, pickup and
 ## station stands on a surface in open space; that the level answers the KIOSK
 ## RUN mode's questions (the route in three joined lines, the truck and its tail
-## lift, the install bay, the spawns for each side at each stage); that a box
-## the size of the crate on its pallet truck can be swept down both hauls and
-## the truck down its drive without touching anything; that the stairs can be
-## walked; and that a navigation mesh baked the way the robots bake theirs joins
-## every stage to the next and to the install bay.
+## lift, the install bay, the spawns for each side at each stage); that HAUL 2
+## ends at a fork from which a branch runs to each of the four install spots,
+## and set_installs() takes every choice of three with every choice of bad one;
+## that a box the size of the crate on its pallet truck can be swept down both
+## hauls and all four branches, and the truck down its drive, without touching
+## anything; that the stairs can be walked; and that a navigation mesh baked the
+## way the robots bake theirs joins every stage to the next, to the fork and to
+## every install spot.
 
 const SCENE := "res://levels/delivery/delivery.tscn"
 const CRATE := "res://art/levels/delivery/kiosk_crate.glb"
@@ -126,20 +129,76 @@ func _initialize() -> void:
 	var dr: PackedVector3Array = route[1]
 	var h2: PackedVector3Array = route[2]
 	var install: Transform3D = level.payload_install()
-	_report("the three lines join end to start, and end at the install bay",
-		h1[h1.size() - 1].distance_to(dr[0]) < 0.01 and dr[dr.size() - 1].distance_to(h2[0]) < 0.01 and h2[h2.size() - 1].distance_to(install.origin) < 0.01,
-		"gaps %.3f, %.3f, %.3f" % [h1[h1.size() - 1].distance_to(dr[0]), dr[dr.size() - 1].distance_to(h2[0]), h2[h2.size() - 1].distance_to(install.origin)])
+	var fork: Vector3 = h2[h2.size() - 1]
+	_report("the three lines join end to start, and HAUL 2 ends at a fork in the concourse",
+		h1[h1.size() - 1].distance_to(dr[0]) < 0.01 and dr[dr.size() - 1].distance_to(h2[0]) < 0.01 and fork.x > 53.0 and fork.x < 91.5 and absf(fork.z) < 4.5,
+		"gaps %.3f, %.3f; the fork is at %s" % [h1[h1.size() - 1].distance_to(dr[0]), dr[dr.size() - 1].distance_to(h2[0]), fork])
+
+	# 4b. The install spots: four of them, a name and a branch from the fork for each.
+	var installs: Array = level.payload_installs()
+	var branches: Array = level.payload_branches()
+	var names: Array[String] = level.install_names()
+	var ok_spots := installs.size() == 4 and branches.size() == 4 and names.size() == 4
+	_report("payload_installs(), payload_branches() and install_names() give four each", ok_spots, "%d, %d, %s" % [installs.size(), branches.size(), names])
+	if not ok_spots:
+		print("RESULT: %d FAILED" % (_fails))
+		quit(1)
+		return
+	_report("spot 0 is payload_install(), and the names are all different", (installs[0] as Transform3D).is_equal_approx(install)
+		and names.all(func(n: String) -> bool: return n != "" and names.count(n) == 1), ", ".join(names))
+	for i in 4:
+		var x: Transform3D = installs[i]
+		var br: PackedVector3Array = branches[i]
+		var length := 0.0
+		var flat := true
+		for k in range(1, br.size()):
+			length += br[k - 1].distance_to(br[k])
+		for pt in br:
+			if absf(pt.y) > 0.02:
+				flat = false
+		_report("the branch to %s starts exactly at the fork, ends at the middle of the spot, and is 8 to 30 m long" % names[i],
+			br.size() >= 2 and br[0] == fork and br[br.size() - 1].distance_to(x.origin) < 0.01 and flat and length >= 8.0 and length <= 30.5,
+			"%.1f m in %d points, to %s" % [length, br.size(), x.origin])
+		# the kiosk stands square on the floor; nothing within 1.7 m of its screen, at knee, chest and head height; and where
+		# the customer stands (1.25 m in front) there is floor and elbow room
+		var facing := -x.basis.z
+		var stand := x.origin + facing * 1.25
+		var open := x.basis.is_equal_approx(x.basis.orthonormalized()) and absf(x.origin.y) < 0.01 and absf(facing.y) < 0.001
+		for h: float in [0.4, 1.2, 1.9]:
+			if not _ray(x.origin + Vector3(0, h, 0), x.origin + Vector3(0, h, 0) + facing * 1.7).is_empty():
+				open = false
+		for k in 8:
+			if not _ray(stand + Vector3(0, 1.0, 0), stand + Vector3(0, 1.0, 0) + Vector3(sin(k * TAU / 8.0), 0, cos(k * TAU / 8.0)) * 0.6).is_empty():
+				open = false
+		var under := _ray(stand + Vector3(0, 1.0, 0), stand + Vector3(0, -0.5, 0))
+		var over := _ray(x.origin + Vector3(0, 0.3, 0), x.origin + Vector3(0, 3.0, 0))
+		_report("at %s the kiosk has floor under it, head room, and open floor for somebody to stand at its screen" % names[i],
+			open and not under.is_empty() and absf(under["position"].y) < 0.03 and over.is_empty(), "facing %s" % facing.snapped(Vector3.ONE * 0.01))
+	var apart := 99.0
+	for i in 4:
+		for k in range(i + 1, 4):
+			apart = minf(apart, (installs[i] as Transform3D).origin.distance_to((installs[k] as Transform3D).origin))
+			# the branches part early: 6 m along, any two are already going different ways
+	var spread := 99.0
+	for i in 4:
+		for k in range(i + 1, 4):
+			spread = minf(spread, _point_along(branches[i], 6.0).distance_to(_point_along(branches[k], 6.0)))
+	_report("the spots are well apart, and the branches have parted 6 m from the fork", apart > 6.0 and spread > 1.0, "nearest two spots %.1f m apart; branches %.1f m apart at 6 m" % [apart, spread])
+
 	var sharpest := 0.0
-	for line: PackedVector3Array in [h1, h2]:
+	for line: PackedVector3Array in [h1, h2] + branches:
 		for i in range(1, line.size() - 1):
 			sharpest = maxf(sharpest, rad_to_deg((line[i] - line[i - 1]).angle_to(line[i + 1] - line[i])))
 	var sharpest_drive := 0.0
 	for i in range(1, dr.size() - 1):
 		sharpest_drive = maxf(sharpest_drive, rad_to_deg((dr[i] - dr[i - 1]).angle_to(dr[i + 1] - dr[i])))
-	_report("no corner is taken in one sharp turn", sharpest <= 46.0 and sharpest_drive <= 12.0, "sharpest %.0f degrees on the hauls, %.1f on the drive" % [sharpest, sharpest_drive])
+	_report("no corner is taken in one sharp turn", sharpest <= 46.0 and sharpest_drive <= 12.0, "sharpest %.0f degrees on the hauls and branches, %.1f on the drive" % [sharpest, sharpest_drive])
 
 	# 5. The crate's corridor: a box 2.2 m wide and 2.8 m high swept down both hauls touches nothing but the floor.
-	for pair: Array in [["HAUL 1", h1], ["HAUL 2", h2]]:
+	var sweeps: Array = [["HAUL 1", h1], ["HAUL 2", h2]]
+	for i in 4:
+		sweeps.append(["the branch to %s" % names[i], branches[i]])
+	for pair: Array in sweeps:
 		var line: PackedVector3Array = pair[1]
 		var hits: PackedStringArray = []
 		var box := BoxShape3D.new()
@@ -252,6 +311,34 @@ func _initialize() -> void:
 	_report("kiosk_install is the only kiosk station, stands at payload_install(), and faces out into the shop", station != null and kiosks == 1 and at_install
 		and install.basis.is_equal_approx(install.basis.orthonormalized()) and absf(install.origin.y) < 0.01 and front.is_empty() and not behind.is_empty()
 		and kinds.get("prk", 0) == 1 and kinds.get("lasik", 0) == 1, "%s; stations %s" % [install.origin, kinds])
+
+	# 8b. set_installs(): every choice of three, with each of them bad in turn and with none bad. A spot not on offer
+	# has something solid standing on it; a spot on offer is bare floor.
+	var combos := 0
+	var wrong: PackedStringArray = []
+	for left_out in 4:
+		var offered: Array = []
+		for i in 4:
+			if i != left_out:
+				offered.append(i)
+		for bad_one: int in offered + [-1]:
+			level.set_installs(offered, bad_one)
+			combos += 1
+			for i in 2:
+				await physics_frame
+			for i in 4:
+				var at: Vector3 = (installs[i] as Transform3D).origin
+				var blocked := false
+				for off: Vector3 in [Vector3.ZERO, Vector3(0.45, 0, 0.45), Vector3(-0.45, 0, 0.45), Vector3(0.45, 0, -0.45), Vector3(-0.45, 0, -0.45)]:
+					var hit := _ray(at + off + Vector3(0, 2.6, 0), at + off + Vector3(0, -0.5, 0))
+					if not hit.is_empty() and hit["position"].y > 0.2:
+						blocked = true
+				if blocked != (i == left_out) and wrong.size() < 6:
+					wrong.append("offered %s: %s is %s" % [offered, names[i], "blocked" if blocked else "bare"])
+	level.set_installs([0, 1, 2, 3], -1)
+	for i in 2:
+		await physics_frame
+	_report("set_installs() takes all %d combinations; only the spot left out has something standing on it" % combos, combos == 16 and wrong.is_empty(), ", ".join(wrong))
 
 	# 9. Spawns: five or more for each side at each stage, violet by the cargo, orange well down the route and out of violet's sight.
 	var cargo: Array[Vector3] = [h1[0], dr[0], h2[0]]
@@ -371,6 +458,31 @@ func _initialize() -> void:
 				"every stage %d spawn" % (group + 1) if group < 2 else "the shop"], lost.is_empty(), ", ".join(lost))
 	var start: Vector3 = level.payload_spawns(0, 0)[0].origin
 	var lost: PackedStringArray = []
+	# the fork, the four spots, where a customer stands at each, and every metre of every branch, are on the mesh
+	var off_mesh: PackedStringArray = []
+	var places: Array = [["the fork", fork]]
+	for i in 4:
+		var x: Transform3D = installs[i]
+		places.append([names[i], x.origin])
+		places.append(["in front of %s" % names[i], x.origin - x.basis.z * 1.25])
+		var br: PackedVector3Array = branches[i]
+		var length := 0.0
+		for k in range(1, br.size()):
+			length += br[k - 1].distance_to(br[k])
+		var s := 1.0
+		while s < length:
+			places.append(["%.0f m along the branch to %s" % [s, names[i]], _point_along(br, s)])
+			s += 1.0
+	for place: Array in places:
+		var goal: Vector3 = place[1]
+		var near := NavigationServer3D.map_get_closest_point(map, goal)
+		var path := NavigationServer3D.map_get_path(map, start, goal, true)
+		var short := Vector2(near.x - goal.x, near.z - goal.z).length()
+		if short > 0.15 or absf(near.y - goal.y) > 0.8 or path.size() < 2 or Vector2(path[path.size() - 1].x - goal.x, path[path.size() - 1].z - goal.z).length() > 0.3:
+			if off_mesh.size() < 8:
+				off_mesh.append("%s (%.2f m off)" % [place[0], short])
+	_report("the fork, the four spots, where a customer stands at each, and all %d m of the branches are on the navigation mesh, and a robot can walk to them" % (places.size() - 9),
+		off_mesh.is_empty(), ", ".join(off_mesh))
 	for m in marks:
 		var goal := m.global_position
 		var path := NavigationServer3D.map_get_path(map, start, goal, true)

@@ -1285,6 +1285,14 @@ func _ev_clinic(station: int, fraction: float) -> void:
 func _ev_kiosk(station: int, state: int, who: int, seconds: float) -> void:
 	if station < 0 or station >= stations.size():
 		return
+	if state == 7:
+		var here: Node3D = stations[station].get("node")
+		if here != null:
+			here.show_message("LIGHTING TOO POOR\nmove the kiosk", Color(1.0, 0.75, 0.3))
+		Sfx.play(&"exam_fail", stations[station]["xform"].origin + Vector3(0, 1.2, 0), -6.0)
+		if who == multiplayer.get_unique_id():
+			hud.show_notice("THE SCANNER CANNOT SEE YOUR EYES IN THIS LIGHT   move the kiosk to another pitch")
+		return
 	kiosk_faults[station] = state
 	if state == 0:
 		kiosk_faults.erase(station)

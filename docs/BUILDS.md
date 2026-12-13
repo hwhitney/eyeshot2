@@ -59,3 +59,4 @@ The number shown bottom right on the menu. Builds 1 to 55 are back-filled from t
 | 53 | 13 Dec 14:35 | Leave-and-rejoin test given more time on a loaded machine |
 | 54 | 13 Dec 15:42 | Kiosk Run: loose pallet jacks (fetch, dock, steal, two per side), a driver for the truck, push-back, unpacking fixed; kiosk eye scanner and 4 m window, HDMI and slow-internet faults with an opening cabinet; Orange team; lobby o... |
 | 55 | 13 Dec 15:53 | mode-first host menu, build number on the menu, menu eye follows the mouse; rideable loose pallet jacks, weighted walk while pulling, push-on loading at the tail lift, floor sticker before the install test |
+| 56 | 13 Dec 16:25 | Four install pitches with their own lighting, three offered each round and one of them bad; choice at the fork; moving the kiosk when the light is too poor; tail lift no longer shimmers; host panel in two columns so HOST is always on screen; phoropter worn over the eyes |

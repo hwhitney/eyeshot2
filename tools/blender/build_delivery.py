@@ -72,7 +72,9 @@ SHOP_X0 = 76.4
 GAL_X0, GAL_X1, GAL_Z = 66.5, 68.5, 3.4
 INSTALL = (84.0, 18.6)
 # the truck (its own space: front +Y, origin under the middle of the lowered tail lift)
-LIFT_HL, LIFT_HW, LIFT_T = 0.8, 1.1, 0.05
+LIFT_HL, LIFT_HW, LIFT_T = 0.8, 1.1, 0.07   # LIFT_T: the top of the platform when it is down
+LIFT_GAP = 0.025                            # the lowered platform's underside stands this far off the ground
+PAINT_Z = 0.012                             # every taped or painted mark that is modelled lies this high; the ground's own paint is at 0
 TRUCK_HW, DECK, BODY_Y1, BODY_TOP = 1.25, 0.95, 6.6, 3.85
 CAB_Y1, CAB_TOP = 8.75, 2.85
 TRUCK_START = (-53.0, 0.0)
@@ -91,7 +93,19 @@ def road_y(x):
 ROUTE_H1 = [(-93.0, 0.0), (-93.0, 2.6), (-92.2, 4.0), (-90.6, 4.6), (-76.5, 4.6), (-74.8, 4.1), (-69.8, 0.5), (-68.2, 0.0),
             TRUCK_START]
 ROUTE_DR = [TRUCK_START] + [(float(x), road_y(x)) for x in range(int(BEND_X0), int(BEND_X1) + 1, 2)] + [TRUCK_END]
-ROUTE_H2 = [TRUCK_END, (36.0, 2.8), (37.2, 1.0), (39.2, 0.0), (52.0, 0.0), (80.5, 0.0), (82.6, 0.6), (83.7, 2.0), (84.0, 3.6), INSTALL]
+# HAUL 2 ends at the fork, just past the gallery; from there one branch runs to each place a kiosk can stand.
+FORK = (71.0, 0.0)
+ROUTE_H2 = [TRUCK_END, (36.0, 2.8), (37.2, 1.0), (39.2, 0.0), (52.0, 0.0), FORK]
+# The four install spots: name, where the kiosk stands, the way its screen looks (0 north, 90 west, 180 south).
+INSTALLS = [("OPTICIAN", INSTALL, 180.0), ("ATRIUM", (62.5, -3.0), 0.0), ("ENTRANCE", (55.0, 3.5), 90.0), ("EAST END", (89.6, -2.6), 90.0)]
+BRANCHES = [
+    [FORK, (73.0, 1.2), (80.3, 1.2), (82.6, 1.8), (83.7, 3.1), (84.0, 4.6), INSTALL],      # peels off north-east, in at the optician's door
+    [FORK, (69.0, -0.9), (66.0, -1.3), (64.0, -2.0), (62.5, -3.0)],                        # peels off south-west, back under the gallery
+    [FORK, (58.0, 0.0), (56.3, 0.3), (55.4, 0.9), (55.0, 1.9), (55.0, 3.5)],               # straight back the way it came, then round the planter
+    [FORK, (85.0, 0.0), (87.6, -0.9), (89.6, -2.6)],                                       # straight on to the end wall
+]
+SPOT_LAMPS = []  # {"name": "s<spot>_<role>", "kind", "at", "aim" (spots), "color", "energy", "range", "angle"}: the lights delivery.gd switches
+CLOSED = [[], [], [], []]  # for each spot, the boxes of collision (lo, hi) of what stands on it when it is not on offer
 
 # ---------------------------------------------------------------------- drawing kit
 if BLENDER:
@@ -111,6 +125,7 @@ if BLENDER:
         "letter_dark": (0.10, 0.10, 0.12, 1), "letter_violet": (0.56, 0.42, 1.0, 1), "letter_mint": (0.56, 0.95, 0.80, 1),
         "letter_amber": (1.0, 0.76, 0.30, 1), "soil": (0.22, 0.17, 0.13, 1), "display": (0.98, 0.95, 0.88, 1),
         "cushion": (0.20, 0.50, 0.50, 1), "bin": (0.16, 0.34, 0.22, 1), "cone": (1.0, 0.42, 0.10, 1),
+        "blind": (0.86, 0.82, 0.72, 1), "lamp_dead": (0.55, 0.56, 0.55, 1),
     })
 
     class Part(KitPart):
@@ -313,6 +328,98 @@ def flight(p, x, y, z, toward, run, rise, width, tread="deckplate", frame="steel
         for side in (-1, 1):
             c = side * (width / 2 + 0.03)
             lsol(p, x, y, z, yaw, (c - 0.04, 0.0, 0.0), (c + 0.04, length, 1.05), pitch)
+
+
+def prism(p, pts, x0, x1, mat):
+    """A bar along X whose cross-section is the convex outline pts [(y, z), ...]. Drawn only."""
+    if not BLENDER:
+        return
+    idx = p._mat(mat)
+    a = [p.bm.verts.new((x0, y, z)) for y, z in pts]
+    b = [p.bm.verts.new((x1, y, z)) for y, z in pts]
+    n = len(pts)
+    for i in range(n):
+        j = (i + 1) % n
+        p.bm.faces.new((a[i], a[j], b[j], b[i])).material_index = idx
+    p.bm.faces.new(a).material_index = idx
+    p.bm.faces.new(list(reversed(b))).material_index = idx
+
+
+def facing(yaw):
+    """The way a kiosk turned by yaw looks, and the way to its right, in level x and y (0 north, 90 west, 180 south)."""
+    a = math.radians(yaw)
+    f = (round(-math.sin(a), 6), round(math.cos(a), 6))
+    r = (round(math.cos(a), 6), round(math.sin(a), 6))
+    return f, r
+
+
+def lrect(x, y, yaw, u0, u1, v0, v1):
+    """A rectangle given across (u, to the right) and along (v, to the front) of a kiosk at (x, y): its two level corners."""
+    f, r = facing(yaw)
+    xs = [x + r[0] * u + f[0] * v for u in (u0, u1) for v in (v0, v1)]
+    ys = [y + r[1] * u + f[1] * v for u in (u0, u1) for v in (v0, v1)]
+    return (min(xs), min(ys)), (max(xs), max(ys))
+
+
+def spot_lamp(name, kind, at, color, energy, reach, angle=45.0, aim=None, aim_bad=None):
+    SPOT_LAMPS.append({"name": name, "kind": kind, "at": tuple(at), "color": color, "energy": energy, "range": reach,
+                       "angle": angle, "aim": aim, "aim_bad": aim_bad})
+
+
+BASE_HW, BASE_HD = 0.48, 0.42               # the taped outline: the kiosk's base plate and a finger's width round it
+
+
+def pitch_mark(p, x, y, yaw):
+    """What every install spot has on the floor: a taped outline the size of the kiosk's base, a mark where
+    the customer stands, and a floor box with a socket behind where the kiosk's back will be."""
+    t = 0.05
+    for u0, u1, v0, v1 in ((-BASE_HW, BASE_HW, -BASE_HD, -BASE_HD + t), (-BASE_HW, BASE_HW, BASE_HD - t, BASE_HD),
+                           (-BASE_HW, -BASE_HW + t, -BASE_HD, BASE_HD), (BASE_HW - t, BASE_HW, -BASE_HD, BASE_HD)):
+        lo, hi = lrect(x, y, yaw, u0, u1, v0, v1)
+        box(p, (lo[0], lo[1], 0.001), (hi[0], hi[1], PAINT_Z), "hazard")
+    for u0, u1, v0, v1 in ((-0.22, 0.22, 1.2, 1.25), (-0.025, 0.025, 1.25, 1.42)):        # stand here
+        lo, hi = lrect(x, y, yaw, u0, u1, v0, v1)
+        box(p, (lo[0], lo[1], 0.001), (hi[0], hi[1], PAINT_Z), "accent")
+    lo, hi = lrect(x, y, yaw, 0.14, 0.36, -BASE_HD - 0.32, -BASE_HD - 0.10)
+    slab(p, (lo[0], lo[1], 0.0), (hi[0], hi[1], 0.02), "chrome", chamfer=0.25)
+    lo, hi = lrect(x, y, yaw, 0.19, 0.31, -BASE_HD - 0.27, -BASE_HD - 0.15)
+    slab(p, (lo[0], lo[1], 0.018), (hi[0], hi[1], 0.026), "sign_dark", chamfer=0.2)
+    lo, hi = lrect(x, y, yaw, 0.23, 0.27, -BASE_HD - 0.24, -BASE_HD - 0.18)
+    slab(p, (lo[0], lo[1], 0.024), (hi[0], hi[1], 0.03), "enamel", chamfer=0.2)
+    c, _ = lrect(x, y, yaw, 0.33, 0.33, -BASE_HD - 0.13, -BASE_HD - 0.13)
+    p.sphere(0.008, "glow", center=(c[0], c[1], 0.024), steps=5)
+
+
+def notice(p, x, y, faces, words):
+    """A small notice on a post with a weighted foot, read from the side it faces. Solid."""
+    r, o = FACES[faces]
+    hx, hy = (0.16, 0.14) if r[0] else (0.14, 0.16)
+    SW(p, (x - hx, y - hy, 0), (x + hx, y + hy, 0.05), "steel_dark", chamfer=0.2)
+    post(p, x, y, 0.05, 1.05, 0.025, "chrome", solid=False)
+    sign(p, words, (x, y, 1.3), faces, 0.075, board="sign_light", ink="letter_dark", pad=0.06, thick=0.03)
+    sol(p, (x - abs(r[0]) * 0.3 - abs(o[0]) * 0.1, y - abs(r[1]) * 0.3 - abs(o[1]) * 0.1, 0.05),
+        (x + abs(r[0]) * 0.3 + abs(o[0]) * 0.1, y + abs(r[1]) * 0.3 + abs(o[1]) * 0.1, 1.5))
+
+
+def downlight(p, x, y, z, lens="lamp"):
+    """A recessed downlight in a ceiling at z: its bezel, and (unless lens is None) its lit lens."""
+    p.lathe([(0.125, -0.03), (0.17, -0.03), (0.18, 0.0), (0.125, 0.0)], "chrome", center=(x, y, z), seg=16, closed=True)
+    if lens:
+        p.lathe([(0, -0.014), (0.125, -0.014), (0.125, 0.0), (0, 0.0)], lens, center=(x, y, z), seg=16)
+
+
+def spot_head(p, at, aim, lens="lamp"):
+    """A track spotlight: a can hung from `at` on a short stem, looking at `aim`."""
+    if not BLENDER:
+        return
+    a, d = Vector(at), (Vector(aim) - Vector(at)).normalized()
+    p.beam(a - d * 0.11, a + d * 0.13, 0.11, 0.11, "steel_dark", w2=0.15, h2=0.15, chamfer=0.3, ends=0.9)
+    p.beam(a + d * 0.13, a + d * 0.142, 0.125, 0.125, lens, chamfer=0.3, ends=0.96)
+
+
+def cone(p, x, y):
+    p.lathe([(0.2, 0.0), (0.2, 0.04), (0.13, 0.05), (0.035, 0.62), (0, 0.62)], "cone", center=(x, y, 0), seg=10)
+    p.lathe([(0.105, 0.24), (0.075, 0.40)], "enamel", center=(x, y, 0.005), seg=10)
 
 
 def out(name):
@@ -904,13 +1011,17 @@ def build_mall():
     # north of them, a service door at the south end.
     wall(m, "y", MX0, IN0, -YB - 0.4, YB + 0.4, 0.0, top, "mall_wall",
          [(-7.0, 7.0, 0.0, 3.1), (-4.6, 4.6, 4.0, 6.5), (10.0, 11.6, 0.0, 2.5), (-18.8, -17.2, 0.0, 2.5)])
+    # (the glass north of the doors is its own object, BayGlass, so delivery.gd can let the evening sun through it:
+    # it is what lies behind the entrance kiosk pitch)
+    bay = Part("BayGlass", (0, 0, 0))
     for a, b in ((-7.0, -2.4), (2.4, 7.0)):
-        W(m, (MX0 + 0.2, a, 0.0), (MX0 + 0.3, b, 3.1), "glass")
+        box(bay if a > 0 else m, (MX0 + 0.2, a, 0.0), (MX0 + 0.3, b, 3.1), "glass")
+        sol(m, (MX0 + 0.2, a, 0.0), (MX0 + 0.3, b, 3.1))
         for yy in (a, b):
             slab(m, (MX0 + 0.12, yy - 0.06, 0), (MX0 + 0.38, yy + 0.06, 3.1), "mall_trim", chamfer=0.1)
         slab(m, (MX0 + 0.12, a, 0.0), (MX0 + 0.38, b, 0.12), "mall_trim", chamfer=0.1)
         s = 1 if a > 0 else -1                                                         # the sliding leaf, parked behind the fixed light
-        slab(m, (MX0 + 0.36, s * 2.5, 0.05), (MX0 + 0.4, s * 4.7, 3.0), "glass", chamfer=0.01)
+        slab(bay if s > 0 else m, (MX0 + 0.36, s * 2.5, 0.05), (MX0 + 0.4, s * 4.7, 3.0), "glass", chamfer=0.01)
         slab(m, (MX0 + 0.34, s * 2.5 - 0.04, 0.0), (MX0 + 0.42, s * 2.5 + 0.04, 3.05), "chrome", chamfer=0.2)
     sol(m, (MX0 + 0.3, -4.75, 0), (MX0 + 0.42, -2.45, 3.05))
     sol(m, (MX0 + 0.3, 2.45, 0), (MX0 + 0.42, 4.75, 3.05))
@@ -987,9 +1098,11 @@ def build_mall():
     for k in range(8):
         xx = IN0 + 2.2 + k * 5.2
         slab(m, (xx - 0.15, -CON, NAVE - 0.5), (xx + 0.15, CON, NAVE), "mall_trim", chamfer=0.1)
-        if k < 7:
+        if k < 6 and k != 1:                 # the second panel is the atrium pitch's own (see build_installs); the east end has a spot track instead
             slab(m, (xx + 1.2, -1.2, NAVE - 0.04), (xx + 4.0, 1.2, NAVE), "lamp", chamfer=0.02)
-            lamp("omni", (xx + 2.6, 0.0, NAVE - 1.6), "fff6ea", 3.0, 13.0)
+            lamp("omni", (xx + 2.6, 0.0, NAVE - 1.6), "fff6ea", 2.6, 13.0)
+        elif k == 1:
+            slab(m, (xx + 1.14, -1.26, NAVE - 0.02), (xx + 4.06, 1.26, NAVE), "steel", chamfer=0.05)        # its frame; the lit panel is its own object
     # the gallery across the concourse, a flight down to each side
     W(m, (GAL_X0, -CON, GAL_Z - 0.3), (GAL_X1, CON, GAL_Z), "mall_trim")
     slab(m, (GAL_X0 + 0.1, -CON + 0.1, GAL_Z - 0.34), (GAL_X1 - 0.1, CON - 0.1, GAL_Z - 0.3), "ceiling", chamfer=0.02)
@@ -1006,14 +1119,8 @@ def build_mall():
     # planters with benches; two pitches marked out for a kiosk, with a notice at each
     island(m, 56.5, 60.5, 1.7, 3.6, rng)
     island(m, 78.5, 82.5, -3.6, -1.7, rng)
-    for x, y in ((62.5, -3.0), (89.6, -2.6)):
-        for a, b, c, d in ((-0.7, -0.6, 0.7, -0.54), (-0.7, 0.54, 0.7, 0.6), (-0.7, -0.6, -0.64, 0.6), (0.64, -0.6, 0.7, 0.6)):
-            slab(m, (x + a, y + b, 0.0), (x + c, y + d, 0.006), "accent", chamfer=0.02)
-        slab(m, (x - 0.09, y - 0.09, 0.0), (x + 0.09, y + 0.09, 0.012), "chrome", chamfer=0.2)
-        SW(m, (x + 0.86, y - 0.16, 0), (x + 1.14, y + 0.16, 0.05), "steel_dark", chamfer=0.2)
-        post(m, x + 1.0, y, 0.05, 1.05, 0.025, "chrome", solid=False)
-        sign(m, "KIOSK PITCH\nTO LET", (x + 1.0, y, 1.3), "W", 0.075, board="sign_light", ink="letter_dark", pad=0.06, thick=0.03)
-        sol(m, (x + 0.9, y - 0.3, 0.05), (x + 1.06, y + 0.3, 1.5))
+    # (the install spots, their floor marks, notices and fittings: see install_fixtures() below)
+    install_fixtures(m)
     # the directory on the end wall
     sign(m, "PARKSIDE CENTRE\n\nLOOKWELL OPTICAL  <<\nBEAN & GONE COFFEE\nSOLE TRADER SHOES\nUNIT 4  TO LET", (CON_X1 - 0.02, -1.5, 2.2), "W", 0.2, board="sign_dark", pad=0.2)
     lamp("omni", (CON_X1 - 1.4, -1.5, 3.0), "fff6ea", 1.2, 6.0)
@@ -1088,10 +1195,6 @@ def build_mall():
         slab(m, (x - 0.11, y - 0.026, 1.0), (x + 0.11, y + 0.026, 1.37), "pane", chamfer=0.1)
     # the install bay: marked on the floor against the north wall, a socket behind it, a sign standing beside it
     IX, IY = INSTALL
-    for a, b, c, d in ((-0.8, -0.75, 0.8, -0.67), (-0.8, 0.67, 0.8, 0.75), (-0.8, -0.75, -0.72, 0.75), (0.72, -0.75, 0.8, 0.75)):
-        slab(m, (IX + a, IY + b, 0.0), (IX + c, IY + d, 0.008), "accent", chamfer=0.02)
-    for k in range(4):
-        slab(m, (IX - 0.6 + k * 0.4 - 0.07, IY - 1.05, 0.0), (IX - 0.6 + k * 0.4 + 0.07, IY - 0.85, 0.006), "hazard", chamfer=0.02)
     slab(m, (IX - 1.1, SY1 - 0.02, 0.0), (IX + 1.1, SY1, 2.75), "accent", chamfer=0.01)                 # a violet panel on the wall behind
     text(m, "eyebot", "letter_white", (IX, SY1 - 0.02, 2.45), "S", 0.26, depth=0.02)
     slab(m, (IX + 0.52, SY1 - 0.05, 0.32), (IX + 0.7, SY1 - 0.02, 0.5), "enamel", chamfer=0.15)          # the socket
@@ -1107,7 +1210,238 @@ def build_mall():
     for x, y in ((80.0, 10.0), (88.0, 10.0), (80.0, 16.0), (88.5, 16.0), (84.0, 13.0), (96.0, 8.0)):
         strip(m, x, y, UNIT, "x", 1.6, "f4fff9", 2.3, 8.5)
     m.build()
+    bay.build()
     out("mall")
+
+
+# ============================================================== the install spots
+# Four places a kiosk can stand (INSTALLS). Each has the same marks on the floor and its own kind of light:
+#   0 OPTICIAN  in the shop, against its north wall, under a recessed downlight
+#   1 ATRIUM    a pitch in the concourse under one of the big roof-light panels
+#   2 ENTRANCE  a pitch just inside the glazed front, daylight behind whoever stands at it
+#   3 EAST END  a pitch by the directory, lit by spotlights on a hung track
+# Each round the game offers three and one of those has bad light (delivery.gd, set_installs). What never
+# changes is drawn into mall.glb by install_fixtures(); what is shown, hidden, turned or dimmed is in
+# installs.glb (build_installs): Lens0 and Lens1 (the lit faces of two fittings), Blind2 and BlindBar2 (the roller
+# blind behind the entrance pitch), Head3 (the track spotlight that can be swung), Closed0..3 (what stands on a
+# spot that is not on offer). The lights themselves are listed in SPOT_LAMPS and made by delivery.gd.
+BLIND_X = MX0 + 0.481
+TRACK_Y, TRACK_Z = -1.0, 4.3
+SWING_AT = (84.6, TRACK_Y, TRACK_Z - 0.17)
+
+
+def blind_bay(s):
+    """The inside of the glazed bay north (s = 1) or south (-1) of the doors: from, to along y."""
+    return (2.47, 4.97) if s > 0 else (-4.97, -2.47)
+
+
+def slats(p, a, b):
+    """A venetian blind let down over a glazed bay from a to b along y: its slats turned nearly shut, and the cords
+    they hang on. (Scaled toward its top it becomes the same blind drawn up: a stack of slats under the cassette.)"""
+    z = 2.93
+    while z > 0.2:
+        mk = p.mark()
+        slab(p, (BLIND_X - 0.034, a + 0.03, z - 0.004), (BLIND_X + 0.034, b - 0.03, z + 0.004), "blind", chamfer=0.3)
+        p.tilt(mk, "Y", 62.0, (BLIND_X, 0.0, z))
+        z -= 0.056
+    for yy in (a + 0.45, (a + b) / 2, b - 0.45):
+        p.beam((BLIND_X, yy, 0.17), (BLIND_X, yy, 2.95), 0.006, 0.006, "enamel", chamfer=0.3)
+
+
+def install_fixtures(m):
+    for _name, (x, y), yaw in INSTALLS:
+        pitch_mark(m, x, y, yaw)
+    notice(m, 55.0, 4.5, "S", "KIOSK PITCH 1")
+    notice(m, 61.1, -3.0, "N", "KIOSK PITCH 2")
+    notice(m, 90.75, -3.8, "W", "KIOSK PITCH 3")
+
+    # the optician: a row of recessed downlights along the north wall; the middle one is over the bay
+    IX, IY = INSTALL
+    for xx in (80.0, 89.4):
+        downlight(m, xx, IY - 0.5, UNIT)
+        lamp("spot", (xx, IY - 0.5, UNIT - 0.1), "ffe9cc", 2.0, 6.0, 40.0)
+    downlight(m, IX, IY - 0.85, UNIT, lens=None)
+    spot_lamp("s0_key", "spot", (IX, IY - 0.85, UNIT - 0.08), "ffe9cc", 9.0, 6.5, 36.0, aim=(IX, IY - 0.45, 0.0))
+
+    # the atrium pitch: the roof-light panel over it (its lit face is Lens1)
+    spot_lamp("s1_glow", "omni", (62.6, 0.0, NAVE - 1.6), "fff6ea", 2.6, 13.0)
+    spot_lamp("s1_key", "spot", (62.6, -0.5, NAVE - 0.15), "fff6ea", 4.5, 10.5, 34.0, aim=(62.6, -2.4, 0.0))
+
+    # the entrance: a roller blind inside each glazed bay. The south one is always down; the north one (Blind2)
+    # is behind whoever stands at the entrance pitch.
+    for s in (-1, 1):
+        a, b = blind_bay(s)
+        slab(m, (BLIND_X - 0.055, a - 0.01, 2.95), (BLIND_X + 0.075, b + 0.01, 3.1), "enamel", chamfer=0.2)      # the cassette
+        for yy in (a, b):
+            slab(m, (BLIND_X - 0.02, yy - 0.02, 0.12), (BLIND_X + 0.02, yy + 0.02, 2.95), "chrome", chamfer=0.2)  # side channels
+        sol(m, (MX0 + 0.42, a - 0.03, 0.0), (BLIND_X + 0.03, b + 0.03, 3.1))
+    a, b = blind_bay(-1)
+    slats(m, a, b)
+    slab(m, (BLIND_X - 0.016, a + 0.03, 0.12), (BLIND_X + 0.016, b - 0.03, 0.17), "chrome", chamfer=0.2)
+    spot_lamp("s2_fill", "omni", (MX0 + 1.5, 3.7, 1.7), "ffd9a8", 0.7, 4.5)
+    spot_lamp("s2_bounce", "omni", (54.3, 3.6, 0.45), "ffcf9a", 1.0, 4.2)
+
+    # the east end: a track hung from the ceiling, three spotlights on it. The west one is Head3.
+    m.beam((83.9, TRACK_Y, TRACK_Z), (91.3, TRACK_Y, TRACK_Z), 0.07, 0.05, "steel_dark", up=UP, chamfer=0.2)
+    for xx in (84.2, 87.6, 91.0):
+        m.beam((xx, TRACK_Y, TRACK_Z), (xx, TRACK_Y, NAVE - 0.02), 0.02, 0.02, "steel_dark", chamfer=0.3)
+    for xx, aim in ((89.2, (89.45, -2.55, 0.0)), (90.7, (92.0, -1.5, 2.0))):
+        m.beam((xx, TRACK_Y, TRACK_Z), (xx, TRACK_Y, TRACK_Z - 0.12), 0.03, 0.03, "steel_dark", chamfer=0.3)
+        spot_head(m, (xx, TRACK_Y, TRACK_Z - 0.17), aim)
+    m.beam((SWING_AT[0], TRACK_Y, TRACK_Z), (SWING_AT[0], TRACK_Y, TRACK_Z - 0.12), 0.03, 0.03, "steel_dark", chamfer=0.3)
+    spot_lamp("s3_pool", "spot", (89.2, TRACK_Y, TRACK_Z - 0.22), "ffe2b8", 6.5, 9.0, 27.0, aim=(89.45, -2.55, 0.0))
+    spot_lamp("s3_wash", "spot", (90.7, TRACK_Y, TRACK_Z - 0.22), "ffe2b8", 3.0, 6.0, 32.0, aim=(92.0, -1.5, 2.0))
+    spot_lamp("s3_swing", "spot", (SWING_AT[0], TRACK_Y, TRACK_Z - 0.22), "ffe2b8", 3.0, 10.0, 24.0, aim=(81.2, -2.65, 0.7), aim_bad=(89.35, -2.6, 1.7))
+    spot_lamp("s3_fill", "omni", (88.6, 0.3, NAVE - 1.7), "fff1dc", 1.7, 11.0)
+
+
+def csol(i, lo, hi):
+    CLOSED[i].append((tuple(min(a, b) for a, b in zip(lo, hi)), tuple(max(a, b) for a, b in zip(lo, hi))))
+
+
+def stock_pallet(p, i, x, y, kind, h, along="x"):
+    """A pallet of stock somebody has parked. Solid."""
+    hx, hy = (0.6, 0.5) if along == "x" else (0.5, 0.6)
+    for t in (-0.42, 0.0, 0.42):
+        if along == "x":
+            slab(p, (x - 0.6, y + t - 0.05, 0), (x + 0.6, y + t + 0.05, 0.10), "timber", chamfer=0.12)
+        else:
+            slab(p, (x + t - 0.05, y - 0.6, 0), (x + t + 0.05, y + 0.6, 0.10), "timber", chamfer=0.12)
+    slab(p, (x - hx, y - hy, 0.10), (x + hx, y + hy, 0.135), "timber", chamfer=0.2)
+    z0 = 0.135
+    if kind == "carton":
+        rows = 3
+        for k in range(rows):
+            zz = z0 + k * h / rows
+            off = 0.015 * ((k * 5) % 3 - 1)
+            if along == "x":
+                slab(p, (x - hx + 0.03 + off, y - hy + 0.02, zz + 0.006), (x - 0.006 + off, y + hy - 0.02, zz + h / rows), "carton", chamfer=0.05)
+                slab(p, (x + 0.006 + off, y - hy + 0.02, zz + 0.006), (x + hx - 0.03 + off, y + hy - 0.02, zz + h / rows), "carton", chamfer=0.05)
+            else:
+                slab(p, (x - hx + 0.02, y - hy + 0.03 + off, zz + 0.006), (x + hx - 0.02, y - 0.006 + off, zz + h / rows), "carton", chamfer=0.05)
+                slab(p, (x - hx + 0.02, y + 0.006 + off, zz + 0.006), (x + hx - 0.02, y + hy - 0.03 + off, zz + h / rows), "carton", chamfer=0.05)
+        slab(p, (x - hx - 0.004, y - hy - 0.004, z0 + h * 0.45), (x + hx + 0.004, y + hy + 0.004, z0 + h * 0.45 + 0.05), "strap", chamfer=0.2)
+    else:
+        slab(p, (x - hx + 0.02, y - hy + 0.02, z0), (x + hx - 0.02, y + hy - 0.02, z0 + h), "wrap", chamfer=0.10)
+        slab(p, (x - hx + 0.012, y - 0.2, z0 + h * 0.55), (x - hx + 0.03, y + 0.2, z0 + h * 0.55 + 0.26), "enamel", chamfer=0.1)
+        slab(p, (x - 0.2, y - hy + 0.012, z0 + h * 0.55), (x + 0.2, y - hy + 0.03, z0 + h * 0.55 + 0.26), "enamel", chamfer=0.1)
+    csol(i, (x - hx, y - hy, 0), (x + hx, y + hy, z0 + h))
+
+
+def a_board(p, i, x, y):
+    """A folding wet-floor board, its two faces looking north and south. Solid."""
+    for s in (-1, 1):
+        mk = p.mark()
+        slab(p, (x - 0.15, y - 0.008, 0.0), (x + 0.15, y + 0.008, 0.64), "hazard", chamfer=0.1)
+        face = "N" if s > 0 else "S"
+        text(p, "CAUTION", "letter_dark", (x, y + s * 0.008, 0.53), face, 0.042, depth=0.004)
+        text(p, "WET\nFLOOR", "letter_dark", (x, y + s * 0.008, 0.33), face, 0.075, depth=0.004)
+        slab(p, (x - 0.11, y + s * 0.006, 0.08), (x + 0.11, y + s * 0.011, 0.12), "sign_dark", chamfer=0.2)
+        p.tilt(mk, "X", s * 14.0, (x, y, 0.64))
+    slab(p, (x - 0.16, y - 0.03, 0.62), (x + 0.16, y + 0.03, 0.665), "steel_dark", chamfer=0.3)
+    csol(i, (x - 0.17, y - 0.19, 0), (x + 0.17, y + 0.19, 0.665))
+
+
+def barrier(p, i, a, b, at, axis, faces, words):
+    """A folding plastic barrier from a to b along `axis` at `at`, with a board that says why. Solid."""
+    def pt(u, w, z):
+        return (u, at + w, z) if axis == "x" else (at + w, u, z)
+    for u in (a, b):
+        slab(p, pt(u - 0.025, -0.025, 0.03), pt(u + 0.025, 0.025, 1.0), "hazard", chamfer=0.25)
+        slab(p, pt(u - 0.035, -0.24, 0.0), pt(u + 0.035, 0.24, 0.04), "steel_dark", chamfer=0.25)
+    for z in (0.26, 0.62, 0.975):
+        slab(p, pt(a, -0.02, z - 0.025), pt(b, 0.02, z + 0.025), "hazard", chamfer=0.25)
+    n = max(2, int((b - a) / 0.2))
+    for k in range(1, n):
+        u = a + (b - a) * k / n
+        slab(p, pt(u - 0.012, -0.012, 0.26), pt(u + 0.012, 0.012, 0.62), "hazard", chamfer=0.25)
+    o = FACES[faces][1]
+    mid = (a + b) / 2
+    c = (mid, at, 0.8) if axis == "x" else (at, mid, 0.8)
+    sign(p, words, (c[0] + o[0] * 0.02, c[1] + o[1] * 0.02, c[2]), faces, 0.07, board="hazard", ink="letter_dark", pad=0.05, rim="sign_dark", thick=0.02)
+    csol(i, pt(a - 0.03, -0.05, 0), pt(b + 0.03, 0.05, 1.0))
+
+
+def build_installs():
+    if BLENDER:
+        kit.reset()
+    IX, IY = INSTALL
+    lens = Part("Lens0", (IX, IY - 0.85, UNIT))
+    lens.lathe([(0, -0.014), (0.125, -0.014), (0.125, 0.0), (0, 0.0)], "lamp", center=(IX, IY - 0.85, UNIT), seg=16)
+    lens.build()
+    lens = Part("Lens1", (62.6, 0.0, NAVE))
+    slab(lens, (61.2, -1.2, NAVE - 0.04), (64.0, 1.2, NAVE), "lamp", chamfer=0.02)
+    lens.build()
+    a, b = blind_bay(1)
+    blind = Part("Blind2", (BLIND_X, (a + b) / 2, 2.96))
+    slats(blind, a, b)
+    blind.build()
+    bar = Part("BlindBar2", (BLIND_X, (a + b) / 2, 0.145))
+    slab(bar, (BLIND_X - 0.016, a + 0.03, 0.12), (BLIND_X + 0.016, b - 0.03, 0.17), "chrome", chamfer=0.2)
+    bar.build()
+    head = Part("Head3", SWING_AT)
+    spot_head(head, SWING_AT, (SWING_AT[0], SWING_AT[1] + 1.0, SWING_AT[2]))          # modelled looking north: Godot's -Z, so look_at() aims it
+    head.build()
+
+    # ---- what stands on a spot that is not on offer this round
+    c = Part("Closed0", (0, 0, 0))                    # the optician: this morning's delivery of stock, left on the bay
+    stock_pallet(c, 0, IX, IY - 0.02, "carton", 1.2)
+    for k in range(2):
+        slab(c, (IX + 0.78, IY + 0.1 + 0.02 * k, 0.36 * k), (IX + 1.3, IY + 0.52 + 0.02 * k, 0.36 * k + 0.35), "carton", chamfer=0.05)
+        slab(c, (IX + 1.0, IY + 0.09 + 0.02 * k, 0.36 * k + 0.1), (IX + 1.08, IY + 0.53 + 0.02 * k, 0.36 * k + 0.352), "enamel", chamfer=0.02)
+    csol(0, (IX + 0.78, IY + 0.1, 0), (IX + 1.3, IY + 0.54, 0.71))
+    c.build()
+
+    c = Part("Closed1", (0, 0, 0))                    # the atrium pitch: the floor has just been mopped
+    x, y = INSTALLS[1][1]
+    a_board(c, 1, x - 0.55, y + 0.75)
+    a_board(c, 1, x + 0.6, y - 0.7)
+    cone(c, x - 0.8, y - 0.55)
+    cone(c, x + 0.85, y + 0.6)
+    bx, by = x + 0.1, y - 0.05
+    c.lathe([(0, 0.05), (0.15, 0.05), (0.2, 0.40), (0.215, 0.40), (0.215, 0.42), (0.185, 0.42), (0.14, 0.09), (0, 0.09)], "hazard", center=(bx, by, 0), seg=14)
+    c.lathe([(0, 0.3), (0.172, 0.3)], "pane", center=(bx, by, 0), seg=14)                                  # the water in it
+    slab(c, (bx - 0.2, by + 0.04, 0.4), (bx + 0.2, by + 0.2, 0.52), "shop_c", chamfer=0.2)              # the wringer
+    for sx in (-0.13, 0.13):
+        for sy in (-0.13, 0.13):
+            c.lathe([(0, -0.02), (0.035, -0.02), (0.035, 0.02), (0, 0.02)], "tyre", center=(bx + sx, by + sy, 0.035), axis="X", seg=8)
+    c.beam((bx - 0.05, by - 0.08, 0.3), (bx - 0.42, by - 0.5, 1.32), 0.03, 0.03, "timber", chamfer=0.3)   # the mop, stood in it
+    c.sphere(0.1, "enamel", center=(bx - 0.03, by - 0.06, 0.26), scale=(1, 1, 0.8), steps=6)
+    csol(1, (bx - 0.22, by - 0.22, 0), (bx + 0.22, by + 0.22, 0.52))
+    c.build()
+
+    c = Part("Closed2", (0, 0, 0))                    # the entrance pitch: fenced off while the floor is polished
+    x, y = INSTALLS[2][1]
+    barrier(c, 2, x - 0.75, x + 0.75, y - 0.85, "x", "S", "FLOOR BEING\nPOLISHED")
+    barrier(c, 2, y - 0.75, y + 0.75, x + 0.95, "y", "E", "FLOOR BEING\nPOLISHED")
+    cone(c, x - 0.95, y - 0.6)
+    px, py = x + 0.05, y + 0.1                         # the polishing machine, parked
+    c.lathe([(0, 0.03), (0.25, 0.03), (0.27, 0.06), (0.27, 0.15), (0.2, 0.2), (0, 0.2)], "steel", center=(px, py, 0), seg=18)
+    c.torus(0.27, 0.02, "rubber", center=(px, py, 0.09), steps=6)
+    c.lathe([(0, 0.2), (0.13, 0.2), (0.13, 0.34), (0.1, 0.38), (0, 0.38)], "shop_c", center=(px, py, 0), seg=14)
+    c.beam((px + 0.12, py, 0.3), (px + 0.5, py, 1.08), 0.045, 0.045, "steel", chamfer=0.3)
+    c.beam((px + 0.5, py - 0.22, 1.08), (px + 0.5, py + 0.22, 1.08), 0.04, 0.04, "rubber", up=UP, chamfer=0.3)
+    c.torus(0.09, 0.014, "cone", center=(px + 0.42, py, 0.86), axis="Y", steps=6)                          # its flex, coiled on the handle
+    csol(2, (px - 0.28, py - 0.28, 0), (px + 0.54, py + 0.28, 1.1))
+    c.build()
+
+    c = Part("Closed3", (0, 0, 0))                    # the east end: stock for the unit being fitted out, parked on the pitch
+    x, y = INSTALLS[3][1]
+    stock_pallet(c, 3, x, y, "wrap", 1.2, along="y")
+    for sx in (-1, 1):                                 # card corner boards under the wrap, two bands round it, a carton thrown on top
+        for sy in (-1, 1):
+            slab(c, (x + sx * 0.49 - 0.03, y + sy * 0.59 - 0.03, 0.135), (x + sx * 0.49 + 0.03, y + sy * 0.59 + 0.03, 1.34), "carton", chamfer=0.2)
+    for z in (0.5, 1.0):
+        slab(c, (x - 0.5, y - 0.6, z), (x + 0.5, y + 0.6, z + 0.035), "strap", chamfer=0.1)
+    slab(c, (x - 0.3, y - 0.42, 1.335), (x + 0.22, y + 0.1, 1.62), "carton", chamfer=0.05)
+    slab(c, (x - 0.07, y - 0.425, 1.34), (x - 0.01, y + 0.105, 1.623), "enamel", chamfer=0.02)
+    csol(3, (x - 0.3, y - 0.42, 1.335), (x + 0.22, y + 0.1, 1.62))
+    for k in range(3):
+        slab(c, (x - 1.25 + 0.02 * k, y - 0.95, 0.125 * k), (x - 0.72 + 0.02 * k, y - 0.1, 0.125 * k + 0.12), "carton", chamfer=0.1)
+    csol(3, (x - 1.25, y - 0.95, 0), (x - 0.68, y - 0.1, 0.37))
+    c.build()
+    out("installs")
+
 
 
 # =================================================================== the backdrop
@@ -1202,16 +1536,27 @@ def build_truck():
     t.build()
     out("truck")
 
+    # The platform. Down, its underside stands LIFT_GAP off the ground and its top is at LIFT_T: clear of anything
+    # painted on the ground (delivery.gd keeps the ground bare under it at both stops). A ramped toe comes down to
+    # the ground at the open end, so it reads as a plate standing on the yard, not a decal.
     lift = begin("TailLiftPlatform")
-    slab(lift, (-LIFT_HW, -LIFT_HL + 0.12, 0.0), (LIFT_HW, LIFT_HL, LIFT_T), "deckplate", chamfer=0.1)
-    lift.beam((-LIFT_HW, -LIFT_HL + 0.12, LIFT_T * 0.5), (LIFT_HW, -LIFT_HL + 0.12, LIFT_T * 0.5), 0.26, LIFT_T, "hazard", w2=0.26, h2=LIFT_T, up=UP, chamfer=0.45)   # the toe
+    G, T = LIFT_GAP, LIFT_T
+    TOE = -LIFT_HL + 0.18
+    box(lift, (-LIFT_HW, TOE, G), (LIFT_HW, LIFT_HL, T), "deckplate")
+    prism(lift, [(-LIFT_HL - 0.06, 0.003), (-LIFT_HL - 0.06, 0.012), (TOE, T), (TOE, G)], -LIFT_HW, LIFT_HW, "hazard")       # the toe
+    for k in range(3):                                                                 # two dark bands across the toe
+        if k:
+            a = -LIFT_HL - 0.06 + k * 0.08
+            f = lambda yy: 0.012 + (T - 0.012) * (yy + LIFT_HL + 0.06) / (TOE + LIFT_HL + 0.06)
+            prism(lift, [(a, f(a) - 0.004), (a, f(a) + 0.002), (a + 0.025, f(a + 0.025) + 0.002), (a + 0.025, f(a + 0.025) - 0.004)],
+                  -LIFT_HW + 0.02, LIFT_HW - 0.02, "sign_dark")
     for sx in (-1, 1):
-        slab(lift, (sx * LIFT_HW - 0.04, -LIFT_HL + 0.1, 0.0), (sx * LIFT_HW + 0.04, LIFT_HL, LIFT_T + 0.012), "hazard", chamfer=0.2)
-        slab(lift, (sx * 1.18 - 0.09, LIFT_HL - 0.17, 0.0), (sx * 1.18 + 0.09, LIFT_HL + 0.03, 0.42), "steel", chamfer=0.15)       # the carriage on each runner
-        lift.beam((sx * 1.12, LIFT_HL - 0.12, 0.36), (sx * 1.12, -LIFT_HL + 0.5, LIFT_T + 0.01), 0.04, 0.05, "steel", chamfer=0.25)      # its stay
-    for k in range(7):
-        yy = -LIFT_HL + 0.3 + k * 0.2
-        slab(lift, (-LIFT_HW + 0.1, yy, LIFT_T - 0.002), (LIFT_HW - 0.1, yy + 0.03, LIFT_T + 0.006), "steel", chamfer=0.3)        # grip bars
+        slab(lift, (sx * LIFT_HW - 0.04, TOE, G), (sx * LIFT_HW + 0.04, LIFT_HL, T + 0.03), "hazard", chamfer=0.25)              # kerbs
+        slab(lift, (sx * 1.18 - 0.09, LIFT_HL - 0.17, G), (sx * 1.18 + 0.09, LIFT_HL + 0.03, 0.44), "steel", chamfer=0.15)       # the carriage on each runner
+        lift.beam((sx * 1.12, LIFT_HL - 0.12, 0.38), (sx * 1.12, -LIFT_HL + 0.5, T + 0.03), 0.04, 0.05, "steel", chamfer=0.25)   # its stay
+    for k in range(5):
+        yy = TOE + 0.14 + k * 0.27
+        slab(lift, (-LIFT_HW + 0.12, yy, T - 0.004), (LIFT_HW - 0.12, yy + 0.05, T + 0.012), "steel", chamfer=0.3)             # grip bars
     lift.build()
     out("tail_lift")
 
@@ -1331,6 +1676,7 @@ build_hall()
 build_yard()
 build_street()
 build_mall()
+build_installs()
 if BLENDER:
     build_backdrop()
     build_truck()

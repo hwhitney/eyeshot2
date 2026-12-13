@@ -12,6 +12,14 @@ extends "res://src/game/level.gd"
 ## the route runs, where the truck is, where its tail lift and its deck are,
 ## where the kiosk is to stand, and where each side comes in at each stage.
 ## The mode moves the truck and the lift; nothing here moves by itself.
+##
+## The kiosk can be stood in one of four places (payload_installs), reached by a
+## branch each from the fork where HAUL 2 ends (payload_branches). Each round the
+## mode says which three are on offer and which one of those has bad light
+## (set_installs): this script parks something on the fourth, and gives the bad
+## one light an attentive player can tell from good. Look-dev: --installs=0,1,3;1
+## (offered;bad) on the command line sets that up as the level loads; a third
+## number (--installs=0,1,2;0;0.2) holds spot 0's failing lamp at that level.
 
 const Surface := preload("res://levels/warehouse/surface.gdshader")
 const GroundShader := preload("res://levels/delivery/ground.gdshader")
@@ -20,7 +28,8 @@ const SkyShader := preload("res://levels/delivery/sky.gdshader")
 ## The truck, in its own space: nose along -Z, origin on the ground under the middle of the lowered
 ## tail lift. These are tools/blender/build_delivery.py's numbers.
 const LIFT_HALF := Vector2(1.1, 0.8)       # the platform: half its width, half its length
-const LIFT_T := 0.05
+const LIFT_T := 0.07                       # the top of the platform when it is down; its underside stands 0.025 off the ground
+const LIFT_TOE := 0.86                     # how far behind the truck's origin the platform's ramped toe reaches
 const DECK := 0.95
 const BODY_HW := 1.25
 const BODY_Z0 := -0.8                      # the open back of the box
@@ -36,18 +45,43 @@ var _truck: Node3D
 var _lift: Node3D
 var _truck_body: AnimatableBody3D
 var _lift_shape: CollisionShape3D
+var _toe_shape: CollisionShape3D
 var _mats: Dictionary = {}
+
+## The install spots. Every one has the same marks on the floor; what differs is the light.
+##   0 OPTICIAN   a recessed downlight over the bay.        Bad: the lamp is failing, and sags and drops out on a slow uneven beat.
+##   1 ATRIUM     a roof-light panel overhead.              Bad: the panel is dead, and the pitch is in the gap between its neighbours.
+##   2 ENTRANCE   daylight; a blind down behind the pitch.  Bad: the blind is up: low sun on the floor and a bright window behind the customer.
+##   3 EAST END   spotlights on a hung track.               Bad: one has been knocked round and rakes straight into where the screen will be.
+const INSTALL_COUNT := 4
+const KEY_ENERGY := 9.0                    # spot 0's downlight
+const LENS_GLOW := 3.2
+const SWING_ENERGY := [4.0, 15.0]          # spot 3's loose spotlight: aimed where it should be, and knocked round
+const SWING_ANGLE := [24.0, 13.0]
+const BLIND_UP := 0.05                     # how much of the blind's drop is left when it is drawn up
+const PAINT_STOPS := 1.75                  # the painted line to each spot ends this far short of its middle
+
+var _offered: Array[int] = [0, 1, 2, 3]
+var _bad := -1
+var _lamps: Dictionary = {}                # the lights of the install spots, by name (see SPOT_LAMPS in build_delivery.py)
+var _lens_mats: Array[StandardMaterial3D] = []
+var _bar_home := 0.0
+var _clock := 0.0
 
 
 func _ready() -> void:
 	_truck = $Truck
 	_lift = $Truck/TailLift
 	_build_bodies()                  # the server needs these too: the truck stops shots and carries players
+	set_process(false)
 	if DisplayServer.get_name() == "headless":
+		_installs_from_args()
 		return                       # a dedicated server or a test: collision and markers are all it needs
 	_mats = _materials()
 	_dress(self, _mats)
 	for mi in $Parts/Backdrop.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for mi in $Parts/Mall.find_children("BayGlass*", "MeshInstance3D", true, false):       # the sun comes in through the glass behind the entrance pitch
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var n := 0
 	for child in $Boxes.get_children():
@@ -61,6 +95,20 @@ func _ready() -> void:
 	_build_light()
 	_build_lamps()
 	_build_truck_lights()
+	_build_install_lights()
+	set_installs(_offered, _bad)
+	_installs_from_args()
+
+
+## A failing lamp does not blink like a beacon: it sags, steadies, and once in a while drops right out.
+func _process(delta: float) -> void:
+	_clock += delta
+	var sag := 0.5 + 0.5 * sin(_clock * 1.7 + 1.4 * sin(_clock * 0.61))
+	var level := 1.0 - 0.5 * smoothstep(0.3, 0.9, sag)
+	var beat := fposmod(_clock, 4.7)
+	if beat < 0.14 or (beat > 0.3 and beat < 0.37) or (beat > 2.9 and beat < 3.0):
+		level *= 0.2
+	_set_key(level)
 
 
 # ------------------------------------------------------------ what the mode asks
@@ -96,6 +144,7 @@ func truck_lift(amount: float) -> void:
 	_lift.position.y = h
 	if _lift_shape != null:
 		_lift_shape.position.y = h + LIFT_T * 0.5
+		_toe_shape.position.y = h + 0.026
 
 
 ## The middle of the tail lift's top surface, where it is now.
@@ -108,9 +157,166 @@ func truck_bed_point() -> Vector3:
 	return _truck.global_transform * Vector3(0, DECK, BED_Z)
 
 
-## Where the kiosk finally stands: on the floor of the install bay, facing along its -Z down the shop.
+## Where the kiosk finally stands if it goes to install spot 0: on the floor of the optician's bay, facing along
+## its -Z down the shop. (payload_installs() gives all four.)
 func payload_install() -> Transform3D:
 	return ($Stations/kiosk_install as Node3D).global_transform
+
+
+## The fork is the last point of HAUL 2. From it, a line of points on the floor to each install spot, in
+## the order of payload_installs(): each starts exactly at the fork and ends at the middle of its spot.
+func payload_branches() -> Array:
+	var lines: Array[PackedVector3Array] = []
+	for i in INSTALL_COUNT:
+		lines.append(PackedVector3Array())
+	var marks: Array = $Route.get_children()
+	marks.sort_custom(func(a: Node, b: Node) -> bool: return str(a.name) < str(b.name))
+	for m: Node3D in marks:
+		var key := str(m.name).get_slice("_", 0)
+		if key.length() == 2 and key.begins_with("b"):
+			var line: PackedVector3Array = lines[int(key.substr(1))]
+			line.append(m.global_position)
+			lines[int(key.substr(1))] = line
+	var out: Array = []
+	for line in lines:
+		out.append(line)
+	return out
+
+
+## Where the kiosk stands at each install spot: on the floor, its screen (its -Z) toward the open floor where
+## the customer stands. Spot 0 is payload_install().
+func payload_installs() -> Array:
+	var out: Array = []
+	for i in INSTALL_COUNT:
+		out.append((get_node("Installs/spot_%d" % i) as Node3D).global_transform)
+	return out
+
+
+## What each install spot is called, for the HUD and the map.
+func install_names() -> Array[String]:
+	var out: Array[String] = []
+	for i in INSTALL_COUNT:
+		out.append(str(get_node("Installs/spot_%d" % i).get_meta("title", "SPOT %d" % (i + 1))))
+	return out
+
+
+## Sets the round up: `offered` lists the spots a kiosk may go to (three of the four), `bad` is the one of
+## them whose light the eye scanner cannot work in (or -1 for none). A spot not on offer has something parked
+## on it, which is solid. Cheap, and may be called as often as wanted.
+func set_installs(offered: Array, bad: int) -> void:
+	var want: Array = offered.duplicate()
+	_offered.clear()
+	for v in want:
+		if int(v) >= 0 and int(v) < INSTALL_COUNT and not _offered.has(int(v)):
+			_offered.append(int(v))
+	_bad = bad if _offered.has(bad) else -1
+	for i in INSTALL_COUNT:
+		var shut := not _offered.has(i)
+		var body := get_node_or_null("Closed/Closed%d" % i) as StaticBody3D
+		if body != null:
+			body.collision_layer = 1 if shut else 0
+			for shape in body.get_children():
+				(shape as CollisionShape3D).disabled = not shut
+		var dressing := get_node_or_null("InstallParts/Closed%d" % i) as Node3D
+		if dressing != null:
+			dressing.visible = shut
+	if _lamps.is_empty():
+		return                       # no lights were made: a server, or a test
+	# 0: the downlight over the optician's bay
+	set_process(_bad == 0)
+	_set_key(1.0)
+	# 1: the roof-light panel over the atrium pitch
+	var dead := _bad == 1
+	(_lamps["s1_glow"] as Light3D).visible = not dead
+	(_lamps["s1_key"] as Light3D).visible = not dead
+	_lens_mats[1].albedo_color = Color("a3a5a0") if dead else Color("fff0cf")
+	_lens_mats[1].emission_energy_multiplier = 0.05 if dead else LENS_GLOW
+	# 2: the blind behind the entrance pitch
+	var up := _bad == 2
+	var blind := get_node_or_null("InstallParts/Blind2") as Node3D
+	var bar := get_node_or_null("InstallParts/BlindBar2") as Node3D
+	if blind != null and bar != null:
+		blind.scale.y = BLIND_UP if up else 1.0
+		bar.position.y = _bar_home + ((blind.position.y - _bar_home - 0.015) * (1.0 - BLIND_UP) if up else 0.0)
+	(_lamps["s2_fill"] as Light3D).visible = not up
+	(_lamps["s2_bounce"] as Light3D).visible = up
+	# 3: the loose spotlight on the east end's track
+	var swung := 1 if _bad == 3 else 0
+	var swing := _lamps["s3_swing"] as SpotLight3D
+	var mark := swing.get_parent() as Node3D
+	var aim: Vector3 = mark.get_meta("aim_bad" if swung == 1 else "aim")
+	swing.look_at_from_position(mark.global_position + (aim - mark.global_position).normalized() * 0.12, aim, Vector3.UP)
+	swing.light_energy = SWING_ENERGY[swung]
+	swing.spot_angle = SWING_ANGLE[swung]
+	var head := get_node_or_null("InstallParts/Head3") as Node3D
+	if head != null:
+		head.look_at(aim, Vector3.UP)
+
+
+## The optician's downlight, at `level` of its full light (1 = as it should be).
+func _set_key(level: float) -> void:
+	(_lamps["s0_key"] as Light3D).light_energy = KEY_ENERGY * level
+	_lens_mats[0].emission_energy_multiplier = LENS_GLOW * (0.12 + 0.88 * level)
+
+
+## Look-dev and tests: --installs=0,1,3;1 offers spots 0, 1 and 3 and makes 1 the bad one (":" works for ";").
+func _installs_from_args() -> void:
+	for raw: String in OS.get_cmdline_args() + OS.get_cmdline_user_args():
+		if raw.begins_with("--installs="):
+			var parts := raw.substr(11).replace(":", ";").split(";")
+			var offered: Array = []
+			for v in parts[0].split(",", false):
+				offered.append(int(v))
+			set_installs(offered, int(parts[1]) if parts.size() > 1 and parts[1] != "" else -1)
+			if parts.size() > 2 and not _lamps.is_empty():      # a third number holds the failing lamp at that level, for stills
+				set_process(false)
+				_set_key(float(parts[2]))
+
+
+## One light for every marker under InstallLamps, kept by name so set_installs() can reach it; and their own
+## materials for the two lit faces that change (Lens0 over the optician's bay, Lens1 over the atrium pitch).
+func _build_install_lights() -> void:
+	for mark: Node3D in $InstallLamps.get_children():
+		var light: Light3D
+		if str(mark.get_meta("kind", "omni")) == "spot":
+			var spot := SpotLight3D.new()
+			spot.spot_range = float(mark.get_meta("reach", 8.0))
+			spot.spot_angle = float(mark.get_meta("angle", 40.0))
+			spot.spot_attenuation = 1.0
+			spot.spot_angle_attenuation = 0.6
+			light = spot
+		else:
+			var omni := OmniLight3D.new()
+			omni.omni_range = float(mark.get_meta("reach", 8.0))
+			light = omni
+		light.light_color = Color(str(mark.get_meta("color", "ffffff")))
+		light.light_energy = float(mark.get_meta("energy", 1.0))
+		light.distance_fade_enabled = true
+		light.distance_fade_begin = 60.0
+		light.distance_fade_length = 15.0
+		mark.add_child(light)
+		if light is SpotLight3D and mark.has_meta("aim"):
+			var aim: Vector3 = mark.get_meta("aim")
+			var flat := Vector2(aim.x - mark.global_position.x, aim.z - mark.global_position.z).length()
+			light.look_at_from_position(mark.global_position, aim, Vector3.UP if flat > 0.05 else Vector3.FORWARD)
+		if str(mark.name) == "s3_swing":
+			light.shadow_enabled = true      # a hard-edged beam: what stands in it throws a shadow
+			(light as SpotLight3D).spot_angle_attenuation = 0.35
+		_lamps[str(mark.name)] = light
+	_lens_mats.clear()
+	for i in 2:
+		var mat := _glow(Color("fff0cf"), LENS_GLOW)
+		_lens_mats.append(mat)
+		var lens := get_node_or_null("InstallParts/Lens%d" % i) as MeshInstance3D
+		if lens != null:
+			lens.set_surface_override_material(0, mat)
+			lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var bar := get_node_or_null("InstallParts/BlindBar2") as Node3D
+	if bar != null:
+		_bar_home = bar.position.y
+	var head := get_node_or_null("InstallParts/Head3") as MeshInstance3D
+	if head != null:
+		head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF      # or the lamp inside it lights nothing
 
 
 ## Where a side comes in at a stage. side 0 = violet (delivering), 1 = orange (stopping them);
@@ -166,6 +372,14 @@ func _build_bodies() -> void:
 	_lift_shape.shape = plate
 	_lift_shape.position = Vector3(0, LIFT_T * 0.5, 0.05)
 	_truck_body.add_child(_lift_shape)
+	var toe := BoxShape3D.new()          # the ramped toe: a slope from the plate's top down to the ground
+	toe.size = Vector3(LIFT_HALF.x * 2.0, 0.02, 0.27)
+	_toe_shape = CollisionShape3D.new()
+	_toe_shape.name = "LiftToe"
+	_toe_shape.shape = toe
+	_toe_shape.position = Vector3(0, 0.026, 0.74)
+	_toe_shape.rotation.x = atan2(LIFT_T - 0.01, 0.24)
+	_truck_body.add_child(_toe_shape)
 	_truck.add_child(_truck_body)
 
 
@@ -220,6 +434,17 @@ func _plain(color: Color, roughness: float) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.albedo_color = color
 	m.roughness = roughness
+	return m
+
+
+## Roller-blind cloth with the evening behind it: it lets a little of the light through.
+func _blind() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color("d9cfb6")
+	m.roughness = 0.95
+	m.emission_enabled = true
+	m.emission = Color("ffd6a0")
+	m.emission_energy_multiplier = 0.22
 	return m
 
 
@@ -281,6 +506,7 @@ func _materials() -> Dictionary:
 		"shop_d": _surface(Color("c79a26"), 0.45, 0.1, 0, Color.BLACK, 0.12),
 		"pane": _surface(Color("1a242c"), 0.10, 0.6, 0, Color.BLACK, 0.0),
 		"window_lit": _glow(Color("ffd08a"), 1.5),
+		"blind": _blind(),
 		"glass": _glass(),
 		"bin": _surface(Color("2a5a3a"), 0.6, 0.1, 0, Color.BLACK, 0.30),
 		"cone": _surface(Color("f2641c"), 0.6, 0.0, 0, Color.BLACK, 0.20),
@@ -357,6 +583,33 @@ func _build_ground() -> void:
 	mat.set_shader_parameter("route_n", count)
 	mat.set_shader_parameter("road_first", road_first)
 	mat.set_shader_parameter("road_last", road_last)
+	# the branches from the fork, painted the same way: one run of points, and where each branch starts in it
+	var branch := PackedVector2Array()
+	var starts := PackedInt32Array()
+	for b: PackedVector3Array in payload_branches():
+		starts.append(branch.size())
+		var last := b.size() - 1         # the paint stops short of the spot: its taped outline is left clean
+		for i in b.size():
+			var pt := b[i]
+			if i == last:
+				pt = pt.move_toward(b[i - 1], minf(PAINT_STOPS, pt.distance_to(b[i - 1]) - 0.05))
+			branch.append(Vector2(pt.x, pt.z))
+	var branch_n := branch.size()
+	branch.resize(40)
+	starts.resize(4)
+	mat.set_shader_parameter("branch", branch)
+	mat.set_shader_parameter("branch_n", branch_n)
+	mat.set_shader_parameter("branch_start", starts)
+	# where the lowered tail lift stands at each end of the drive: the ground is left bare under it
+	var drive: PackedVector3Array = lines[1]
+	var ends: Array = [[drive[0], drive[1] - drive[0]], [drive[drive.size() - 1], drive[drive.size() - 1] - drive[drive.size() - 2]]]
+	for k in 2:
+		var fwd := ((ends[k][1] as Vector3) * Vector3(1, 0, 1)).normalized()
+		var mid: Vector3 = (ends[k][0] as Vector3) - fwd * (LIFT_TOE - LIFT_HALF.y) * 0.5
+		var along := (LIFT_TOE + LIFT_HALF.y) * 0.5 + 0.1
+		var across := LIFT_HALF.x + 0.14
+		var half := Vector2(along, across) if absf(fwd.x) > absf(fwd.z) else Vector2(across, along)
+		mat.set_shader_parameter("pad_a" if k == 0 else "pad_b", Vector4(mid.x, mid.z, half.x, half.y))
 	var ground := MeshInstance3D.new()
 	ground.name = "Ground"
 	ground.mesh = plane

@@ -298,7 +298,9 @@ func _build() -> void:
 	add_child(_status)
 	_tip = _text("", 15, C_TEXT, 0)
 	_tip.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	_tip.position = Vector2(60, -52)
+	_tip.position = Vector2(60, -118)
+	_tip.size = Vector2(250, 96)
+	_tip.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_tip)
 	var ver := _text(BuildInfo.label(), 17, C_TEXT, 3)
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
@@ -350,13 +352,18 @@ func _page_play() -> Control:
 	col.add_child(top)
 	col.add_child(where)
 	_level_shot = TextureRect.new()
-	_level_shot.custom_minimum_size = Vector2(0, 60)
+	_level_shot.custom_minimum_size = Vector2(0, 140)
 	_level_shot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_level_shot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_level_shot.clip_contents = true
-	col.add_child(_level_shot)
+	# The picture and the words about the choices sit in a column of their own beside the fields, so the
+	# panel never grows down past the bottom of the screen and the HOST button is always in reach.
+	var side := VBoxContainer.new()
+	side.custom_minimum_size = Vector2(250, 0)
+	side.add_theme_constant_override("separation", 9)
+	side.add_child(_level_shot)
 	_level_blurb = _dim_label("")
-	col.add_child(_level_blurb)
+	side.add_child(_level_blurb)
 	_level.item_selected.connect(func(_i: int) -> void: _show_level())
 	_show_level()
 
@@ -420,7 +427,7 @@ func _page_play() -> Control:
 	_twist_blurb = _dim_label("")
 	_twist_blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_twist_blurb.visible = false
-	col.add_child(_twist_blurb)
+	side.add_child(_twist_blurb)
 	# One line under the row for whichever of sides and twist is not the plain choice.
 	var explain := func(_i: int) -> void:
 		var lines := PackedStringArray()
@@ -431,7 +438,6 @@ func _page_play() -> Control:
 			lines.append(twist_text)
 		_twist_blurb.text = "\n".join(lines)
 		_twist_blurb.visible = not lines.is_empty()
-		_tip.visible = _page == "play" and lines.is_empty()       # the panel grows down over it
 	_twist.item_selected.connect(explain)
 	_mode.item_selected.connect(explain)
 	_mode.item_selected.connect(func(_i: int) -> void: _lock_level())
@@ -443,6 +449,14 @@ func _page_play() -> Control:
 	_host_btn.pressed.connect(_on_host_pressed)
 	_style_button(_host_btn, true)
 	col.add_child(_host_btn)
+	box.size.x = 720
+	box.remove_child(col)
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var split := HBoxContainer.new()
+	split.add_theme_constant_override("separation", 20)
+	split.add_child(col)
+	split.add_child(side)
+	box.add_child(split)
 	return box
 
 

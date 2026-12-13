@@ -10,6 +10,11 @@ uniform vec2 route[80];          // the whole route, end to end, in world x and 
 uniform int route_n = 0;
 uniform int road_first = 0;      // the stretch of it that is road: segments road_first .. road_last - 1
 uniform int road_last = 0;
+uniform vec2 branch[40];         // the branches from the fork to the install spots: runs of points, one after another
+uniform int branch_n = 0;        // how many points in all
+uniform int branch_start[4];     // where each branch begins in that list
+uniform vec4 pad_a = vec4(0.0);  // where the lowered tail lift stands at each end of the drive (x, z, half x, half z):
+uniform vec4 pad_b = vec4(0.0);  // nothing is painted under it, so the plate never lies over a line
 uniform vec3 route_paint : source_color = vec3(0.36, 0.24, 0.92);
 uniform vec3 route_tip : source_color = vec3(0.80, 0.74, 1.0);
 
@@ -96,6 +101,33 @@ void fragment() {
 		}
 		acc += len;
 	}
+	float branch_from = acc;
+	for (int i = 0; i < branch_n - 1; i++) {
+		int nx = i + 1;
+		if (nx == branch_start[0] || nx == branch_start[1] || nx == branch_start[2] || nx == branch_start[3]) {
+			acc = branch_from;       // the next branch starts again from the fork
+			continue;
+		}
+		vec2 a = branch[i];
+		vec2 ab = branch[nx] - a;
+		float len = length(ab);
+		float t = clamp(dot(p - a, ab) / max(len * len, 0.0001), 0.0, 1.0);
+		vec2 off = p - (a + ab * t);
+		float d = length(off);
+		if (d < best) {
+			best = d;
+			best_s = acc + t * len;
+			best_c = (ab.x * off.y - ab.y * off.x) / max(len, 0.0001);
+		}
+		acc += len;
+	}
+	// under the tail lift: bare ground, with a thin yellow outline round where it comes down
+	float pad = max(rect(p, pad_a.xy - pad_a.zw, pad_a.xy + pad_a.zw, aa) * step(0.001, pad_a.z),
+		rect(p, pad_b.xy - pad_b.zw, pad_b.xy + pad_b.zw, aa) * step(0.001, pad_b.z));
+	float pad_edge = max(frame(p, pad_a.xy - pad_a.zw - 0.16, pad_a.xy + pad_a.zw + 0.16, 0.07, aa) * step(0.001, pad_a.z),
+		frame(p, pad_b.xy - pad_b.zw - 0.16, pad_b.xy + pad_b.zw + 0.16, 0.07, aa) * step(0.001, pad_b.z));
+	float unpainted = 1.0 - max(pad, rect(p, pad_a.xy - pad_a.zw - 0.09, pad_a.xy + pad_a.zw + 0.09, aa) * step(0.001, pad_a.z));
+	unpainted = min(unpainted, 1.0 - rect(p, pad_b.xy - pad_b.zw - 0.09, pad_b.xy + pad_b.zw + 0.09, aa) * step(0.001, pad_b.z));
 
 	bool in_hall = p.x > -99.6 && p.x < -59.4 && abs(p.y) < 17.6;
 	bool in_mall = p.x > 52.0 && p.x < 100.0 && abs(p.y) < 20.4;
@@ -148,13 +180,13 @@ void fragment() {
 		} else {
 			// the concourse: big pale tiles, a teal border down each side, a dark mat inside the doors
 			float t = hash(floor(p / 0.9));
-			col = mix(vec3(0.80, 0.78, 0.72), vec3(0.88, 0.86, 0.81), t) * (0.95 + 0.08 * fine);
-			col = mix(col, vec3(0.42, 0.40, 0.37), joints(p, vec2(0.9), 0.005, aa));
+			col = mix(vec3(0.63, 0.61, 0.56), vec3(0.71, 0.69, 0.64), t) * (0.95 + 0.08 * fine);      // pale stone, with room above it for a pool of light to show
+			col = mix(col, vec3(0.34, 0.32, 0.30), joints(p, vec2(0.9), 0.005, aa));
 			float border = band(abs(p.y), 4.55, 0.22, aa) * step(p.x, 92.0);
 			col = mix(col, vec3(0.10, 0.36, 0.38), border);
 			col = mix(col, vec3(0.10, 0.10, 0.11) * (0.8 + 0.4 * fine), rect(p, vec2(52.6, -2.4), vec2(55.4, 2.4), aa));
-			rough = 0.16 + 0.1 * fine;
-			spec = 0.6;
+			rough = 0.36 + 0.1 * fine;       // honed, not mirror-polished: it takes the light that falls on it, and less of the sky's
+			spec = 0.42;
 		}
 	} else if (in_yard || (!in_park && p.x < -59.4)) {
 		// the yard: cast concrete bays, stained where lorries stand, a hatched box where the truck loads
@@ -165,7 +197,7 @@ void fragment() {
 		float hatch = step(0.62, fract((p.x - p.y) * 0.55));
 		float bay_box = frame(p, vec2(-58.4, -2.4), vec2(-43.6, 2.4), 0.12, aa);
 		bay_box = max(bay_box, rect(p, vec2(-58.4, -2.4), vec2(-54.2, 2.4), aa) * hatch * 0.8);
-		col = mix(col, yellow, bay_box * worn);
+		col = mix(col, yellow, bay_box * worn * unpainted);
 		rough = 0.86;
 	} else {
 		bool on_road = in_park || (d_road < 3.75 && p.x >= -38.0);
@@ -194,8 +226,8 @@ void fragment() {
 				mark = max(mark, band(d_road, 3.45, 0.06, aa));
 				mark = max(mark, band(d_road, 0.0, 0.2, aa) * 0.0);
 			}
-			col = mix(col, white, mark * worn * 0.9);
-			col = mix(col, yellow, gold_mark * worn);
+			col = mix(col, white, mark * worn * 0.9 * unpainted);
+			col = mix(col, yellow, gold_mark * worn * unpainted);
 			rough = 0.78 - 0.2 * mid;
 		} else {
 			// pavement: buff and grey flags, a granite kerb where it meets the road
@@ -215,11 +247,12 @@ void fragment() {
 	float u = mod(best_s, 3.0);
 	float f = u + abs(best_c) * 0.9;
 	float chev = (smoothstep(1.3 - aa, 1.3, f) - smoothstep(1.62, 1.62 + aa, f)) * (1.0 - smoothstep(0.5, 0.5 + aa, abs(best_c)));
-	float near = step(best, 0.7);
+	float near = step(best, 0.7) * unpainted;
 	float scuff = 0.7 + 0.3 * smoothstep(0.25, 0.7, vnoise(p * 2.3) * 0.7 + vnoise(p * 11.0) * 0.3);
 	col = mix(col, route_paint, line * near * scuff);
 	col = mix(col, route_tip, chev * near * scuff);
 	rough = mix(rough, 0.5, max(line, chev) * near);
+	col = mix(col, yellow, pad_edge * worn);
 
 	ALBEDO = col;
 	ROUGHNESS = clamp(rough, 0.05, 1.0);

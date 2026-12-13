@@ -247,6 +247,10 @@ class RouteMap extends Control:
 			for p: Vector3 in line:
 				lo = lo.min(Vector2(p.x, p.z))
 				hi = hi.max(Vector2(p.x, p.z))
+		for line: PackedVector3Array in data.get("branches", []):
+			for p: Vector3 in line:
+				lo = lo.min(Vector2(p.x, p.z))
+				hi = hi.max(Vector2(p.x, p.z))
 		var area := Rect2(18, 40, SIZE.x - 36, SIZE.y - 78)
 		var span := (hi - lo).max(Vector2(1, 1))
 		var scale_by := minf(area.size.x / span.x, area.size.y / span.y)
@@ -294,7 +298,7 @@ class RouteMap extends Control:
 			stops.append([routes[1][0], "TRUCK"])
 			stops.append([routes[2][0], "SHOPS"])
 		var last: PackedVector3Array = routes[routes.size() - 1]
-		stops.append([last[last.size() - 1], "INSTALL"])
+		stops.append([last[last.size() - 1], "PITCHES"])
 		for i in stops.size():
 			var at: Vector2 = place.call(stops[i][0])
 			var reached: bool = not full or i <= int([0, 1, 1, 2, 2, 3, 3, 3][stage])
@@ -304,6 +308,17 @@ class RouteMap extends Control:
 			var label_at := Vector2(clampf(at.x - width * 0.5, 8.0, SIZE.x - width - 8.0), at.y + (18.0 if (i % 2 == 0 and at.y + 20.0 < SIZE.y - 34.0) else -10.0))
 			draw_string(font, label_at, stops[i][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 1, 1, 0.7))
 		# Your side, you, and the load on top.
+		for line: PackedVector3Array in data.get("branches", []):
+			var way := PackedVector2Array()
+			for p: Vector3 in line:
+				way.append(place.call(p))
+			if way.size() >= 2:
+				draw_polyline(way, Color(0.75, 0.72, 0.9, 0.55), 2.0, true)
+		for pitch: Array in data.get("spots", []):
+			var ring: Vector2 = place.call(pitch[0])
+			draw_circle(ring, 5.0, Color(0, 0, 0, 0.8))
+			draw_circle(ring, 3.6, Color.WHITE if pitch[1] else VIOLET.lightened(0.3))
+			draw_circle(ring, 1.8, Color(0, 0, 0, 0.8))
 		for jack: Vector3 in data.get("jacks", []):
 			var spot: Vector2 = place.call(jack)
 			draw_rect(Rect2(spot - Vector2(3.5, 3.5), Vector2(7, 7)), Color(0, 0, 0, 0.8))

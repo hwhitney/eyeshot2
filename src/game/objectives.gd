@@ -226,6 +226,14 @@ func _send() -> void:
 			st["prog"] = progress()
 			st["full"] = _full
 			st["push"] = _pushing()
+			st["line2"] = _leg
+			st["leg"] = _leg_n
+			st["spot"] = _spot
+			st["offered"] = _offered
+			st["bad"] = _bad
+			st["unpacked"] = _unpacked
+			st["choosing"] = _choosing
+			st["open"] = _candidates()
 			st["sticker"] = _sticker
 			st["docked"] = _docked if not _jacks.is_empty() else -2
 			var loose: Array = []
@@ -378,6 +386,92 @@ var _fetcher := 0                        # the violet robot sent for a jack
 ## Once it is unpacked, the "stand here" sticker goes on the floor about a metre in front of the screen,
 ## and the test is taken standing on it. Vector3.INF until it is down.
 var _sticker := Vector3.INF
+## Where it is installed is the puller's choice: the haul into the shops ends at a fork, and three of the
+## level's four pitches are on offer. One of the three has lighting the eye scanner cannot work in; that
+## is found out at the test, and then the kiosk has to be moved to one of the other two.
+var _offered: Array = []                 # three pitch numbers
+var _bad := -1                           # the one with the bad light
+var _tried: Array = []                   # pitches found to be no good
+var _spot := -1                          # where it is going, or stands
+var _leg := PackedVector3Array()         # the line being hauled along in the shops
+var _leg_kind := 0                       # 0 the way in, 1 out to a pitch, 2 back from one
+var _leg_n := 0
+var _unpacked := false
+var _choosing := false
+var _install_station := -1
+const CHOOSE_AT := 2.6           ## walk this far from the fork and the way you went is the way it goes
+const RELOCATE_BONUS_S := 60.0
+
+
+func _has_spots() -> bool:
+	return _full and game.level.has_method(&"payload_branches")
+
+
+func _candidates() -> Array:
+	var open: Array = []
+	for i: int in _offered:
+		if not _tried.has(i):
+			open.append(i)
+	return open
+
+
+## Which pitch the puller is heading for, or -1 while they stand at the fork.
+func _choose() -> int:
+	var open := _candidates()
+	if _hauler == 0 or open.is_empty():
+		return -1
+	if _hauler < 0:
+		return open[randi() % open.size()]
+	var at := _pos(_hauler)
+	var fork: Vector3 = _routes[2][_routes[2].size() - 1]
+	if _near(at, fork, CHOOSE_AT):
+		return -1
+	var branches: Array = game.level.payload_branches()
+	var best := -1
+	var best_gap := INF
+	for i: int in open:
+		var line: PackedVector3Array = branches[i]
+		var gap := at.distance_to(_along(line, _project(line, at, 0.0)))
+		if gap < best_gap:
+			best_gap = gap
+			best = i
+	return best
+
+
+func _take_leg(line: PackedVector3Array, kind: int) -> void:
+	_leg = line
+	_leg_kind = kind
+	_leg_n += 1
+	_m = 0.0
+	_roll = 0.0
+	_next_send = 0
+
+
+func _set_spot(i: int) -> void:
+	_spot = i
+	if _install_station >= 0 and i >= 0:
+		game.stations[_install_station]["xform"] = game.level.payload_installs()[i]
+
+
+func bad_light(station: int) -> bool:
+	return is_install(station) and _has_spots() and _spot == _bad and not _tried.has(_spot)
+
+
+## The scanner cannot see in this light: back on a jack, back to the fork, and on to another pitch.
+func relocate() -> void:
+	_tried.append(_spot)
+	_unpacked = true
+	stage = HAUL_2
+	_hauler = 0
+	_stage_t = 0.0
+	_sticker = Vector3.INF
+	var back: PackedVector3Array = (game.level.payload_branches()[_spot] as PackedVector3Array).duplicate()
+	back.reverse()
+	_take_leg(back, 2)
+	server.round_ends_msec += int(RELOCATE_BONUS_S * 1000.0)
+	_note("THE LIGHT IS TOO POOR AT %s: MOVE IT TO ANOTHER PITCH  +%d s" % [str(game.level.install_names()[_spot]), int(RELOCATE_BONUS_S)])
+
+
 const STICKER_NEAR := 0.8        ## metres in front of the screen, at the least
 const STICKER_FAR := 1.7
 const STICKER_SIDE := 0.5
@@ -392,6 +486,8 @@ func before_kiosk(at: Vector3) -> Vector2:
 
 
 func install_xform() -> Transform3D:
+	if _has_spots() and _spot >= 0:
+		return game.level.payload_installs()[_spot]
 	return game.level.payload_install() if _full else Transform3D.IDENTITY
 
 
@@ -465,6 +561,12 @@ func jump_to(spec: String) -> void:
 	_m = v[1] if v.size() > 1 else 0.0
 	_unpack = v[2] if v.size() > 2 else 0.0
 	_place_truck()
+	if _full and stage >= HAUL_2:
+		_leg = _routes[2]
+		_leg_kind = 0
+		_leg_n += 1
+	if _has_spots() and stage >= UNPACK:
+		_set_spot(int(_offered[0]) if int(_offered[0]) != _bad else int(_offered[1]))
 	if not _jacks.is_empty() and stage <= HAUL_2 and (stage > HAUL_1 or _m > 0.0):
 		_docked = 0                # look-dev: part-way there, so it has its jack
 
@@ -491,6 +593,27 @@ func _reset_payload() -> void:
 	_sticker = Vector3.INF
 	_place_truck()
 	_place_jacks()
+	_tried = []
+	_spot = -1
+	_leg = PackedVector3Array()
+	_leg_kind = 0
+	_unpacked = false
+	_choosing = false
+	_offered = []
+	_bad = -1
+	if _full:
+		if _install_station < 0:
+			var home: Vector3 = (game.level.payload_install() as Transform3D).origin
+			for i in game.stations.size():
+				if (game.stations[i]["xform"] as Transform3D).origin.distance_to(home) < 1.0:
+					_install_station = i
+	if _has_spots():
+		var all := [0, 1, 2, 3]
+		all.shuffle()
+		_offered = all.slice(0, 3)
+		_offered.sort()
+		_bad = _offered[randi() % 3]
+		game.level.set_installs(_offered, _bad)
 
 
 ## Two in the warehouse, one by the loading dock, two at the shops; each beside the route, on floor.
@@ -634,6 +757,8 @@ func _steal(id: int) -> void:
 func _route() -> PackedVector3Array:
 	if _routes.is_empty():
 		return PackedVector3Array()
+	if _full and stage == HAUL_2 and _leg.size() >= 2:
+		return _leg
 	return _routes[0 if stage <= LOAD else (1 if stage <= UNLOAD else 2)] if _full else _routes[0]
 
 
@@ -648,8 +773,8 @@ func cart_pos() -> Vector3:
 		LOAD: return _routes[0][_routes[0].size() - 1]
 		DRIVE: return _along(_routes[1], _m)
 		UNLOAD: return _routes[2][0]
-		HAUL_2: return _along(_routes[2], _m)
-	return _routes[2][_routes[2].size() - 1]
+		HAUL_2: return _along(_route(), _m)
+	return install_xform().origin
 
 
 func needs_path() -> bool:
@@ -680,15 +805,21 @@ func progress() -> float:
 		return 0.0
 	if not _full:
 		return _m / maxf(_lens[0], 0.01)
-	var road := _lens[0] + _lens[1] + _lens[2]
+	var out := 20.0 if _has_spots() else 0.0          # the fork to a pitch, near enough
+	var road := _lens[0] + _lens[1] + _lens[2] + out
 	var done := 0.0
 	match stage:
 		HAUL_1: done = _m
 		LOAD: done = _lens[0]
 		DRIVE: done = _lens[0] + _m
 		UNLOAD: done = _lens[0] + _lens[1]
-		HAUL_2: done = _lens[0] + _lens[1] + _m
+		HAUL_2:
+			done = _lens[0] + _lens[1] + (_m if _leg_kind == 0 else _lens[2])
+			if _leg_kind == 1:
+				done += out * _m / maxf(_length(_leg), 0.01)
 		_: done = road
+	if _unpacked and stage == HAUL_2:
+		return 0.9 * done / maxf(road, 0.01) + 0.05
 	var last := 0.0 if stage < UNPACK else (0.5 * _unpack if stage == UNPACK else (0.5 if stage == TEST else 1.0))
 	return 0.9 * done / maxf(road, 0.01) + 0.1 * last
 
@@ -721,7 +852,11 @@ func _advance(to: int) -> void:
 	_stage_t = 0.0
 	_hauler = 0
 	_next_send = 0
-	if to == UNPACK and _docked >= 0:
+	if to == HAUL_2:
+		_leg = _routes[2]
+		_leg_kind = 0
+		_leg_n += 1
+	if to in [UNPACK, TEST] and _docked >= 0:
 		# Set down at the shop: the jack is pulled out and left beside it.
 		_jacks[_docked]["pos"] = cart_pos() + Vector3(1.6, 0.0, 1.2)
 		_drop_jack(_docked)
@@ -853,10 +988,23 @@ func _tick_payload(delta: float) -> void:
 			_speed = _roll
 			if _m >= total - 0.03:
 				_roll = 0.0
+				_choosing = false
 				if not _full:
 					_advance(DONE)
+				elif stage == HAUL_1:
+					_advance(LOAD)
+				elif _has_spots() and _leg_kind != 1:
+					# At the fork: it goes the way whoever has the handle walks.
+					var pick := _choose()
+					_choosing = pick < 0
+					if pick >= 0:
+						_set_spot(pick)
+						_take_leg(game.level.payload_branches()[pick], 1)
+						_note("TO %s" % str(game.level.install_names()[pick]), 0)
 				else:
-					_advance(LOAD if stage == HAUL_1 else UNPACK)
+					if not _has_spots():
+						_spot = -1
+					_advance(TEST if _unpacked else UNPACK)
 		LOAD, UNLOAD:
 			_stage_t += delta
 			if _stage_t >= LIFT_S:
@@ -900,6 +1048,11 @@ func _tick_payload(delta: float) -> void:
 			for id: int in Net.players:
 				if id > 0 and Net.team_of(id) == 0:
 					humans += 1
+			if humans == 0 and _has_spots() and _spot == _bad and not _tried.has(_spot) and _count_near(at, UNPACK_REACH, 0) > 0:
+				_stage_t += delta
+				if _stage_t >= 3.0:
+					relocate()                       # a robot finds the light no good too
+				return
 			if humans == 0 and _sticker == Vector3.INF and _count_near(at, UNPACK_REACH, 0) > 0:
 				_sticker = install_xform() * Vector3(0.0, 0.0, -1.1)      # a robot puts it down squarely
 				_next_send = 0
@@ -917,8 +1070,7 @@ func _tick_payload(delta: float) -> void:
 func is_install(station: int) -> bool:
 	if mode != "payload" or not _full or station < 0 or station >= game.stations.size():
 		return false
-	var at: Vector3 = (game.stations[station]["xform"] as Transform3D).origin
-	return at.distance_to((game.level.payload_install() as Transform3D).origin) < 1.0
+	return station == _install_station
 
 
 func may_test(id: int, station: int) -> bool:

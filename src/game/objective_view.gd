@@ -26,6 +26,10 @@ var _studs: MultiMeshInstance3D
 var _studs_for := 0
 var _routes: Array = []
 var _m_show := 0.0
+var _install_index := -1
+var _leg_seen := 0
+var _spot_seen := -2
+var _deal: Array = []
 var _loose: Array[Node3D] = []         # the pallet jacks standing about the level, or in somebody's hand
 var _jack_roll := 0.0
 var _got_at := 0.0
@@ -54,6 +58,9 @@ func apply(state: Dictionary) -> void:
 		_hill = null
 		_cart = null
 		_studs = null
+		_install_index = -1
+		_spot_seen = -2
+		_deal = []
 		_loose = []
 		_routes = []
 		_install = null
@@ -363,9 +370,10 @@ func _process(delta: float) -> void:
 				_m_show = float(st["m"])
 				if full:
 					_routes = game.level.payload_route()
-					for station: Dictionary in game.stations:
-						if (station["xform"] as Transform3D).origin.distance_to((game.level.payload_install() as Transform3D).origin) < 1.0:
-							_install = station.get("node")
+					for i in game.stations.size():
+						if (game.stations[i]["xform"] as Transform3D).origin.distance_to((game.level.payload_install() as Transform3D).origin) < 1.0:
+							_install = game.stations[i].get("node")
+							_install_index = i
 			if not full:
 				var path: PackedVector3Array = st["path"]
 				if path.size() >= 2 and _studs_for != path.size():
@@ -377,9 +385,23 @@ func _process(delta: float) -> void:
 			if _routes.is_empty():
 				return
 			# Between the server's reports the load keeps rolling at the speed last reported, so it glides.
-			if stage != _stage_seen:
+			if stage != _stage_seen or int(st.get("leg", 0)) != _leg_seen:
 				_stage_seen = stage
+				_leg_seen = int(st.get("leg", 0))
 				_m_show = float(st["m"])
+			# which pitches are on offer this round, and how each is lit
+			var deal := [st.get("offered", []), st.get("bad", -1)]
+			if full and deal != _deal and not (deal[0] as Array).is_empty() and game.level.has_method(&"set_installs"):
+				_deal = deal
+				game.level.set_installs(deal[0], int(deal[1]))
+			var spot := int(st.get("spot", -1))
+			var home_at: Transform3D = Transform3D.IDENTITY
+			if full:
+				home_at = game.level.payload_installs()[spot] if spot >= 0 and game.level.has_method(&"payload_installs") else game.level.payload_install()
+				if _install_index >= 0 and spot != _spot_seen:
+					_spot_seen = spot
+					game.stations[_install_index]["xform"] = home_at
+			var unpacked: bool = st.get("unpacked", false)
 			var age := minf(Time.get_ticks_msec() / 1000.0 - _got_at, 0.5)
 			var aim_m := float(st["m"]) + float(st["speed"]) * age
 			_m_show = aim_m if absf(aim_m - _m_show) > 3.0 else lerpf(_m_show, aim_m, minf(1.0, delta * 10.0))
@@ -389,6 +411,8 @@ func _process(delta: float) -> void:
 			var docked: bool = int(st.get("docked", -2)) != -1
 			_pose_jack(jack.get_child(0), int(st["hauler"]) != 0 and stage in [Objectives.HAUL_1, Objectives.HAUL_2], float(st["speed"]), delta, 0.075)
 			var line: PackedVector3Array = _routes[0] if not full else _routes[0 if stage <= Objectives.LOAD else (1 if stage <= Objectives.UNLOAD else 2)]
+			if full and stage == Objectives.HAUL_2 and (st.get("line2", PackedVector3Array()) as PackedVector3Array).size() >= 2:
+				line = st["line2"]
 			if full:
 				# the truck, wherever the journey has it
 				var along := 0.0 if stage < Objectives.DRIVE else (_m_show if stage == Objectives.DRIVE else Objectives.length_of(_routes[1]))
@@ -423,13 +447,12 @@ func _process(delta: float) -> void:
 						_cart.global_position = on_bed.lerp(on_lift, smoothstep(0.0, 0.22, t / Objectives.LIFT_S))
 						_cart.rotation.y = truck.rotation.y + PI
 					_:
-						var home: Transform3D = game.level.payload_install()
-						_cart.global_position = home.origin
-						_cart.rotation.y = home.basis.get_euler().y
+						_cart.global_position = home_at.origin
+						_cart.rotation.y = home_at.basis.get_euler().y
 				jack.visible = stage <= Objectives.HAUL_2 and docked
 				cargo.position.y = move_toward(cargo.position.y, 0.16 if jack.visible else 0.0, delta * 0.25)
 				# unpacking: the lid goes, then the four sides fall away, and the kiosk stands there
-				var open := float(st["unpack"]) if stage == Objectives.UNPACK else (1.0 if stage > Objectives.UNPACK else 0.0)
+				var open := float(st["unpack"]) if stage == Objectives.UNPACK else (1.0 if stage > Objectives.UNPACK or unpacked else 0.0)
 				var crate: Node3D = cargo.get_node_or_null("Crate")
 				if crate != null:
 					var parts := ["Lid", "PanelN", "PanelE", "PanelS", "PanelW"]
@@ -441,11 +464,17 @@ func _process(delta: float) -> void:
 						if not part.has_meta("rest"):
 							part.set_meta("rest", part.rotation)
 						part.rotation = (part.get_meta("rest") as Vector3) + falls[i] * smoothstep(float(i) / 5.0, float(i + 1) / 5.0, open)
+						part.visible = not (unpacked and stage == Objectives.HAUL_2)       # the packing stays behind when it is moved
 					var pallet: Node3D = crate.find_child("Pallet", true, false)
 					if pallet != null:
 						pallet.visible = stage < Objectives.TEST
 				if is_instance_valid(_install):
 					_install.visible = open > 0.3
+					# Standing at its pitch; or, being moved to another, riding on the pallet.
+					if unpacked and stage == Objectives.HAUL_2:
+						_install.global_transform = Transform3D(Basis(Vector3.UP, _cart.rotation.y), _cart.global_position + Vector3(0, cargo.position.y + 0.14, 0))
+					else:
+						_install.global_transform = home_at
 				(_cart.get_node("Solid").get_child(0) as CollisionShape3D).disabled = stage >= Objectives.TEST
 			else:
 				_cart.global_position = Objectives.along(line, _m_show)
@@ -545,7 +574,12 @@ func hud_text() -> String:
 					doing = "it has no pallet jack: keep them from bringing one"
 			elif stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 				var who := int(st["hauler"])
-				if st.get("push", false):
+				if st.get("choosing", false) and game.level.has_method(&"install_names"):
+					var pitch_names: PackedStringArray = []
+					for i: int in st.get("open", []):
+						pitch_names.append(str(game.level.install_pitch_names()[i]))
+					doing = "CHOOSE A PITCH: pull it toward %s" % " / ".join(pitch_names)
+				elif st.get("push", false):
 					doing = "TURN IT ROUND: get behind it and push it onto the lift" if who == me or who == 0 else "%s is pushing it onto the lift" % (str(Net.players[who]["name"]) if Net.players.has(who) else "someone")
 				else:
 					doing = "nobody has the pallet jack" if who == 0 else ("YOU are pulling it" if who == me else "%s is pulling it" % (str(Net.players[who]["name"]) if Net.players.has(who) else "someone"))
@@ -818,7 +852,26 @@ func map_data() -> Dictionary:
 			mates.append(bot.global_position)
 	return {"routes": _routes, "full": st.get("full", false), "stage": int(st["stage"]), "cargo": _cart.global_position,
 		"prog": float(st["prog"]), "me": game.local_player.global_position, "yaw": game.local_player.rotation.y,
-		"mates": mates, "block": int(st["block"]) > 0, "side": Net.team_of(me), "jacks": _jack_spots()}
+		"mates": mates, "block": int(st["block"]) > 0, "side": Net.team_of(me), "jacks": _jack_spots(), "spots": _pitch_spots(), "branches": _pitch_ways()}
+
+
+func _pitch_ways() -> Array:
+	var ways: Array = []
+	if game.level.has_method(&"payload_branches"):
+		for i: int in st.get("open", []):
+			ways.append(game.level.payload_branches()[i])
+	return ways
+
+
+## The pitches still on offer, as [position, is the one chosen].
+func _pitch_spots() -> Array:
+	var spots: Array = []
+	if not game.level.has_method(&"payload_installs"):
+		return spots
+	var homes: Array = game.level.payload_installs()
+	for i: int in st.get("open", []):
+		spots.append([(homes[i] as Transform3D).origin, i == int(st.get("spot", -1))])
+	return spots
 
 
 func _jack_spots() -> Array[Vector3]:

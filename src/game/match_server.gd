@@ -1432,6 +1432,11 @@ func request_interact(id: int, station: int) -> void:
 		return
 	if objectives != null and not objectives.may_test(id, station):
 		return          # the kiosk being delivered is still in its crate, or it is not theirs to test
+	if objectives != null and objectives.bad_light(station):
+		# The scanner cannot see an eye in this light. Nothing to mend: the kiosk has to move.
+		game.broadcast(&"_ev_kiosk", [station, 7, id, 0.0])
+		objectives.relocate()
+		return
 	if faults.has(station):
 		_service(id, station)
 		return
