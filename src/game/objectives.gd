@@ -225,6 +225,8 @@ func _send() -> void:
 			st["cart"] = cart_pos()
 			st["prog"] = progress()
 			st["full"] = _full
+			st["push"] = _pushing()
+			st["sticker"] = _sticker
 			st["docked"] = _docked if not _jacks.is_empty() else -2
 			var loose: Array = []
 			for jack: Dictionary in _jacks:
@@ -373,6 +375,29 @@ var _jacks: Array = []                   # {home, home_yaw, pos, yaw, holder, id
 var _docked := -1                        # which jack is under the crate
 var _docked_t := 0.0
 var _fetcher := 0                        # the violet robot sent for a jack
+## Once it is unpacked, the "stand here" sticker goes on the floor about a metre in front of the screen,
+## and the test is taken standing on it. Vector3.INF until it is down.
+var _sticker := Vector3.INF
+const STICKER_NEAR := 0.8        ## metres in front of the screen, at the least
+const STICKER_FAR := 1.7
+const STICKER_SIDE := 0.5
+const STICKER_STAND := 0.75      ## stand this near it to take the test
+
+
+## Where a point is in front of the delivered kiosk: x across, z out from the screen (metres).
+func before_kiosk(at: Vector3) -> Vector2:
+	var home: Transform3D = install_xform()
+	var local: Vector3 = home.affine_inverse() * at
+	return Vector2(local.x, -local.z)
+
+
+func install_xform() -> Transform3D:
+	return game.level.payload_install() if _full else Transform3D.IDENTITY
+
+
+func sticker_spot_ok(at: Vector3) -> bool:
+	var p := before_kiosk(at)
+	return absf(p.x) <= STICKER_SIDE and p.y >= STICKER_NEAR and p.y <= STICKER_FAR
 
 
 func _length(line: PackedVector3Array) -> float:
@@ -463,6 +488,7 @@ func _reset_payload() -> void:
 	_unpack = 0.0
 	if not _full:
 		_routes = []
+	_sticker = Vector3.INF
 	_place_truck()
 	_place_jacks()
 
@@ -548,14 +574,13 @@ func _tick_jacks(delta: float) -> void:
 				jack["yaw"] = jack["home_yaw"]
 				_next_send = 0
 			continue
-		# In a hand it trails behind like a trailer: the handle to whoever pulls, the forks behind.
+		# An empty jack is ridden: it is under whoever has it, forks pointing the way they go.
 		var at := _pos(who)
-		var back: Vector3 = (jack["pos"] as Vector3) - at
-		back.y = 0.0
-		if back.length() > 0.05:
-			back = back.normalized()
-			jack["pos"] = at + back * JACK_TRAIL
-			jack["yaw"] = atan2(-back.x, -back.z)
+		var went: Vector3 = at - (jack["pos"] as Vector3)
+		went.y = 0.0
+		if went.length() > 0.03:
+			jack["yaw"] = atan2(-went.x, -went.z)
+		jack["pos"] = at
 		jack["held_s"] = float(jack["held_s"]) + delta
 		if Net.team_of(who) == 0 and hauling and _docked < 0 and _near(at, cart, JACK_DOCK):
 			# Walked up to the crate: it goes under, and they have the handle.
@@ -588,6 +613,12 @@ func _tick_jacks(delta: float) -> void:
 			if id < 0 and Net.team_of(id) == 1 and _alive(id) and _jack_of(id) < 0 and _near(_pos(id), cart, JACK_GRAB):
 				_steal(id)
 				break
+
+
+## The last stretch to the tail lift: the crate goes on first, so it is pushed, not pulled.
+const PUSH_LEN := 3.2
+func _pushing() -> bool:
+	return _full and stage == HAUL_1 and _m >= _lens[0] - PUSH_LEN
 
 
 func _steal(id: int) -> void:
@@ -703,7 +734,7 @@ func _advance(to: int) -> void:
 		UNLOAD: _note("THE TRUCK IS AT THE SHOPS")
 		HAUL_2: _note("UNLOADED: PULL IT TO THE SHOP  +%d s" % int(STAGE_BONUS_S), 0)
 		UNPACK: _note("DELIVERED: UNPACK THE KIOSK  +%d s" % int(STAGE_BONUS_S), 0)
-		TEST: _note("UNPACKED: A VIOLET ROBOT MUST PASS ITS VISION TEST", 0)
+		TEST: _note("UNPACKED: PUT THE FLOOR STICKER DOWN, THEN PASS ITS VISION TEST", 0)
 		DONE:
 			_note("THE KIOSK IS INSTALLED")
 			over = true
@@ -729,6 +760,11 @@ func use(id: int) -> void:
 		return
 	if side == 0 and _hauler == 0 and stage == UNPACK and _near(at, cart_pos(), UNPACK_REACH):
 		_hauler = id
+		return
+	if side == 0 and stage == TEST and _sticker == Vector3.INF:
+		if sticker_spot_ok(at):
+			_sticker = Vector3(at.x, install_xform().origin.y, at.z)
+			_note("THE FLOOR STICKER IS DOWN: STAND ON IT AND RUN THE TEST", 0)
 		return
 	if hauling and _near(at, cart_pos(), JACK_GRAB) and (_docked >= 0 or _jacks.is_empty()) and _hauler == 0:
 		if side == 0:
@@ -787,13 +823,22 @@ func _tick_payload(delta: float) -> void:
 			var blockers := _count_near(at, JACK_BLOCK, 1)
 			if not has_jack:
 				_roll = move_toward(_roll, 0.0, 8.0 * delta)      # a tonne of crate on a pallet, and nothing under it
+			elif _hauler != 0 and blockers == 0 and _pushing():
+				# At the truck it is turned round and pushed on: whoever has the handle must be behind it.
+				var behind := _m - _project(line, _pos(_hauler), _m)
+				var roll := 0.0
+				if _hauler < 0:
+					roll = JACK_SPEED * 0.6                    # a robot gets round it without being watched
+				elif behind > 0.5 and behind < JACK_TRAIL + 0.5:
+					roll = clampf((JACK_TRAIL - behind + 0.25) * 3.2, 0.0, JACK_SPEED * 0.7)
+				_roll = move_toward(_roll, roll, (4.5 if roll > _roll else 7.0) * delta)
 			elif _hauler != 0 and blockers == 0:
 				# The jack trails whoever has the handle: it eases up to its place behind them, so it rolls, not hops.
 				var want := minf(_project(line, _pos(_hauler), _m) - JACK_TRAIL, total)
 				var help := minf(1.0 + 0.15 * (_count_near(at, 4.5, 0) - 1), 1.3)
 				var roll := clampf((want - _m) * 3.2, 0.0, JACK_SPEED * help)
 				# The last stretch rolls home by itself, or the puller would have to walk through the wall.
-				if total - _m < JACK_TRAIL + 0.6:
+				if total - _m < JACK_TRAIL + 0.6 and not (_full and stage == HAUL_1):
 					roll = JACK_SPEED
 				# It is a tonne of kiosk on small wheels: it takes a moment to get going and to stop.
 				_roll = move_toward(_roll, roll, (4.5 if roll > _roll else 7.0) * delta)
@@ -855,6 +900,9 @@ func _tick_payload(delta: float) -> void:
 			for id: int in Net.players:
 				if id > 0 and Net.team_of(id) == 0:
 					humans += 1
+			if humans == 0 and _sticker == Vector3.INF and _count_near(at, UNPACK_REACH, 0) > 0:
+				_sticker = install_xform() * Vector3(0.0, 0.0, -1.1)      # a robot puts it down squarely
+				_next_send = 0
 			if humans == 0 and _count_near(at, UNPACK_REACH, 0) > 0 and _count_near(at, JACK_BLOCK, 1) == 0:
 				_stage_t += delta
 				if _stage_t >= 8.0:
@@ -876,7 +924,7 @@ func is_install(station: int) -> bool:
 func may_test(id: int, station: int) -> bool:
 	if not is_install(station):
 		return true
-	return stage == TEST and Net.team_of(id) == 0
+	return stage == TEST and Net.team_of(id) == 0 and _sticker != Vector3.INF and _near(_pos(id), _sticker, STICKER_STAND)
 
 
 func exam_passed(id: int, station: int) -> void:

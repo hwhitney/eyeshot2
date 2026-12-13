@@ -243,11 +243,8 @@ func _build() -> void:
 		add_child(shade)
 
 	# --- the mark and the name, top left
-	var mark := TextureRect.new()
-	mark.texture = load("res://art/sprays/eyeshot.png")
-	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	mark.modulate = Color(1.6, 1.5, 2.2)
+	var mark := EyeMark.new()
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mark.position = Vector2(56, 44)
 	mark.size = Vector2(92, 92)
 	add_child(mark)
@@ -303,10 +300,10 @@ func _build() -> void:
 	_tip.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
 	_tip.position = Vector2(60, -52)
 	add_child(_tip)
-	var ver := _text(BuildInfo.label() + "   ·   LAN, up to %d players" % Net.MAX_PLAYERS, 12, C_DIM, 1)
+	var ver := _text(BuildInfo.label(), 17, C_TEXT, 3)
 	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	ver.position = Vector2(-420, -36)
-	ver.size = Vector2(400, 20)
+	ver.position = Vector2(-440, -44)
+	ver.size = Vector2(420, 26)
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(ver)
 	_show_page("play")
@@ -330,7 +327,7 @@ func _page_play() -> Control:
 	top.add_child(who)
 	var where := VBoxContainer.new()
 	where.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	where.add_child(_dim_label("WHERE"))
+	where.add_child(_dim_label("2  WHERE   (the levels this mode is played on)"))
 	_level = OptionButton.new()
 	for id: String in LEVEL_NAMES:
 		if Net.LEVELS.has(id) and ResourceLoader.exists(Net.LEVELS[id]):
@@ -338,10 +335,22 @@ func _page_play() -> Control:
 			_level.set_item_metadata(_level.item_count - 1, id)
 	_style_field(_level)
 	where.add_child(_level)
-	top.add_child(where)
+	# Mode first: it decides which levels there are to choose from, and which of the options below apply.
+	var sides := VBoxContainer.new()
+	sides.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sides.add_child(_dim_label("1  MODE"))
+	_mode = OptionButton.new()
+	_mode.add_item("SOLO")
+	_mode.add_item("TEAMS")
+	_mode.add_item("OUTBREAK")
+	_mode.add_item("KIOSK RUN")
+	_style_field(_mode)
+	sides.add_child(_mode)
+	top.add_child(sides)
 	col.add_child(top)
+	col.add_child(where)
 	_level_shot = TextureRect.new()
-	_level_shot.custom_minimum_size = Vector2(0, 96)
+	_level_shot.custom_minimum_size = Vector2(0, 60)
 	_level_shot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_level_shot.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_level_shot.clip_contents = true
@@ -381,17 +390,6 @@ func _page_play() -> Control:
 	_style_field(_round)
 	right.add_child(_round)
 	row.add_child(right)
-	var sides := VBoxContainer.new()
-	sides.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sides.add_child(_dim_label("SIDES"))
-	_mode = OptionButton.new()
-	_mode.add_item("SOLO")
-	_mode.add_item("TEAMS")
-	_mode.add_item("OUTBREAK")
-	_mode.add_item("KIOSK RUN")
-	_style_field(_mode)
-	sides.add_child(_mode)
-	row.add_child(sides)
 	col.add_child(row)
 	var twist_row := HBoxContainer.new()
 	twist_row.add_theme_constant_override("separation", 6)
@@ -437,6 +435,7 @@ func _page_play() -> Control:
 	_twist.item_selected.connect(explain)
 	_mode.item_selected.connect(explain)
 	_mode.item_selected.connect(func(_i: int) -> void: _lock_level())
+	_lock_level()
 
 	_host_btn = Button.new()
 	_host_btn.text = "HOST A GAME"
@@ -458,19 +457,24 @@ const LEVEL_BLURBS := {
 
 ## A mode with a level of its own takes the WHERE box over: it shows that level and cannot be changed.
 func _lock_level() -> void:
-	var own := "delivery" if MENU_MODES[_mode.selected] == "payload" and Net.LEVELS.has("delivery") else ""
-	var last := _level.item_count - 1
-	var shown: bool = last >= 0 and str(_level.get_item_metadata(last)) == "delivery"
-	if own != "" and not shown:
-		_level_before = _level.selected
-		_level.add_item("THE DELIVERY")
-		_level.set_item_metadata(_level.item_count - 1, "delivery")
-		_level.select(_level.item_count - 1)
-	elif own == "" and shown:
-		_level.remove_item(last)
-		_level.select(clampi(_level_before, 0, _level.item_count - 1))
-	_level.disabled = own != ""
-	_rotate.disabled = own != ""
+	var payload: bool = MENU_MODES[_mode.selected] == "payload" and Net.LEVELS.has("delivery")
+	var had_delivery: bool = _level.item_count == 1 and str(_level.get_item_metadata(0)) == "delivery"
+	if payload != had_delivery:
+		if payload:
+			_level_before = _level.selected
+		_level.clear()
+		for id: String in LEVEL_NAMES:
+			if Net.LEVELS.has(id) and ResourceLoader.exists(Net.LEVELS[id]) and not payload:
+				_level.add_item(LEVEL_NAMES[id])
+				_level.set_item_metadata(_level.item_count - 1, id)
+		if payload:
+			_level.add_item("THE DELIVERY")
+			_level.set_item_metadata(0, "delivery")
+			_level.select(0)
+		else:
+			_level.select(clampi(_level_before, 0, _level.item_count - 1))
+	_rotate.disabled = payload
+	_ff.disabled = MENU_MODES[_mode.selected] in ["solo", "outbreak"]
 	_show_level()
 
 
@@ -977,3 +981,41 @@ func _process(delta: float) -> void:
 		_stage_cam.rotation.y = deg_to_rad(STAGE_YAW + 0.9 * sin(_clock * 0.17))
 	if int(_clock / 9.0) != int((_clock - delta) / 9.0):
 		_next_tip()
+
+
+## The mark beside the name: an eye in a gunsight, and the eye watches the mouse, as the first Eye-Shot's did.
+class EyeMark extends Control:
+	var _look := Vector2.ZERO
+
+	func _process(delta: float) -> void:
+		var to := get_global_mouse_position() - (global_position + size * 0.5)
+		var want := to.normalized() * minf(to.length() / 260.0, 1.0)
+		_look = _look.lerp(want, minf(1.0, delta * 10.0))
+		queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var u := size.x / 92.0
+		var ink := Color("3a22a8")
+		draw_arc(c, 42.0 * u, 0.0, TAU, 64, ink, 4.0 * u, true)
+		for dir: Vector2 in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+			draw_line(c + dir * 34.0 * u, c + dir * 52.0 * u, ink, 4.0 * u, true)
+		# the white of the eye: an almond between two lids
+		var almond := PackedVector2Array()
+		for i in 25:
+			var a := PI * i / 24.0
+			almond.append(c + Vector2(-cos(a) * 33.0, -sin(a) * 19.0) * u)
+		for i in range(1, 24):
+			var a := PI * i / 24.0
+			almond.append(c + Vector2(cos(a) * 33.0, sin(a) * 19.0) * u)
+		draw_colored_polygon(almond, Color.WHITE)
+		# iris and pupil turn toward the mouse, and stay behind the lids
+		var at := c + Vector2(_look.x * 15.0, _look.y * 6.0) * u
+		for spec: Array in [[15.0, Color("5736d9")], [10.5, Color("7b5cff")], [6.0, Color("140a3c")]]:
+			var disc := PackedVector2Array()
+			for i in 28:
+				disc.append(at + Vector2.from_angle(TAU * i / 28.0) * float(spec[0]) * u)
+			for piece: PackedVector2Array in Geometry2D.intersect_polygons(almond, disc):
+				draw_colored_polygon(piece, spec[1])
+		draw_circle(at + Vector2(5.0, -5.0) * u, 3.2 * u, Color.WHITE)
+		draw_polyline(almond + PackedVector2Array([almond[0]]), ink, 2.5 * u, true)

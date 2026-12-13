@@ -645,6 +645,7 @@ func _update_spin(playing: bool, delta: float) -> void:
 	else:
 		_spin = 0.0
 	local_player.speed_scale = def.move_scale if _spin > 0.0 else 1.0
+	local_player.glide = 0.0
 	viewmodel.set_spin(_spin)
 
 

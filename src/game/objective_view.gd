@@ -7,6 +7,7 @@ extends Node3D
 const Objectives := preload("res://src/game/objectives.gd")
 const Kiosk := preload("res://src/props/kiosk.gd")
 const JackModel := preload("res://art/levels/warehouse/props/pallet_jack.glb")
+const ToonKit := preload("res://src/art/toon_kit.gd")
 const CRATE_PATH := "res://art/levels/delivery/kiosk_crate.glb"
 
 const NEUTRAL := Color("dfe6f2")
@@ -408,7 +409,9 @@ func _process(delta: float) -> void:
 				match stage:
 					Objectives.HAUL_1, Objectives.HAUL_2:
 						_cart.global_position = Objectives.along(line, _m_show)
-						_cart.rotation.y = lerp_angle(_cart.rotation.y, Objectives.heading(line, _m_show), minf(1.0, delta * 5.0))
+						# pushed onto the lift it is turned about: handle to the rear
+						var facing := Objectives.heading(line, _m_show) + (PI if st.get("push", false) else 0.0)
+						_cart.rotation.y = lerp_angle(_cart.rotation.y, facing, minf(1.0, delta * (2.2 if st.get("push", false) else 5.0)))
 					Objectives.LOAD:
 						# up on the lift, then rolled into the body
 						_cart.global_position = on_lift.lerp(on_bed, smoothstep(0.78, 1.0, t / Objectives.LIFT_S))
@@ -455,8 +458,11 @@ func _process(delta: float) -> void:
 			var cart: Vector3 = _cart.global_position
 			if int(st["hauler"]) == me and game.local_player != null and stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 				game.local_player.speed_scale = minf(game.local_player.speed_scale, 0.42)
+				game.local_player.glide = 5.0                      # a slow, even walk: you and the load move as one
 			elif _my_jack() >= 0 and game.local_player != null:
-				game.local_player.speed_scale = minf(game.local_player.speed_scale, 0.8)
+				game.local_player.speed_scale = 1.55               # riding: quicker than running, slow to turn and stop
+				game.local_player.glide = 7.0
+			_show_sticker()
 			if side == 0 and Vector2(at.x - cart.x, at.z - cart.z).length() < 6.0:
 				clear = true
 			game.round_left = float(st.get("left", game.round_left))
@@ -539,13 +545,21 @@ func hud_text() -> String:
 					doing = "it has no pallet jack: keep them from bringing one"
 			elif stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 				var who := int(st["hauler"])
-				doing = "nobody has the pallet jack" if who == 0 else ("YOU are pulling it" if who == me else "%s is pulling it" % (str(Net.players[who]["name"]) if Net.players.has(who) else "someone"))
+				if st.get("push", false):
+					doing = "TURN IT ROUND: get behind it and push it onto the lift" if who == me or who == 0 else "%s is pushing it onto the lift" % (str(Net.players[who]["name"]) if Net.players.has(who) else "someone")
+				else:
+					doing = "nobody has the pallet jack" if who == 0 else ("YOU are pulling it" if who == me else "%s is pulling it" % (str(Net.players[who]["name"]) if Net.players.has(who) else "someone"))
 			elif stage == Objectives.DRIVE:
 				doing = "rolling" if float(st["speed"]) > 0.05 else "waiting for violet to walk with it"
 			elif stage == Objectives.UNPACK:
 				doing = "%d%% unpacked" % int(float(st["unpack"]) * 100.0)
 			elif stage == Objectives.TEST:
-				doing = "pass the vision test on it" if side == 0 else "keep them off the kiosk"
+				if side != 0:
+					doing = "keep them off the kiosk"
+				elif st.get("sticker", Vector3.INF) == Vector3.INF:
+					doing = "put the floor sticker down, a metre in front of the screen"
+				else:
+					doing = "stand on the sticker and run the test"
 			return "KIOSK RUN  %d%%  ·  %s\n%s" % [int(float(st["prog"]) * 100.0), word, doing]
 		"stations":
 			var owners: Array = st["owners"]
@@ -573,7 +587,39 @@ func station_open(index: int) -> bool:
 		return true
 	if game.stations[index].get("node") != _install:
 		return true
-	return int(st["stage"]) == Objectives.TEST and Net.team_of(multiplayer.get_unique_id()) == 0
+	if int(st["stage"]) != Objectives.TEST or Net.team_of(multiplayer.get_unique_id()) != 0 or game.local_player == null:
+		return false
+	var sticker: Vector3 = st.get("sticker", Vector3.INF)
+	return sticker != Vector3.INF and game.local_player.global_position.distance_to(sticker) < Objectives.STICKER_STAND
+
+
+## Is this station the kiosk being delivered?
+func is_install(index: int) -> bool:
+	return _mode == "payload" and is_instance_valid(_install) and game.stations[index].get("node") == _install
+
+
+var _sticker_node: MeshInstance3D
+
+## The "stand here" sticker: a disc of violet vinyl on the floor.
+func _show_sticker() -> void:
+	var at: Vector3 = st.get("sticker", Vector3.INF)
+	if at == Vector3.INF:
+		if is_instance_valid(_sticker_node):
+			_sticker_node.visible = false
+		return
+	if not is_instance_valid(_sticker_node):
+		_sticker_node = MeshInstance3D.new()
+		var disc := CylinderMesh.new()
+		disc.top_radius = 0.24
+		disc.bottom_radius = 0.245
+		disc.height = 0.004
+		disc.radial_segments = 48
+		_sticker_node.mesh = disc
+		_sticker_node.material_override = ToonKit.make({"albedo": Color("6a52e8"), "gloss": 55.0, "glint_strength": 0.5})
+		_sticker_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_sticker_node)
+	_sticker_node.visible = true
+	_sticker_node.global_position = at + Vector3(0, 0.004, 0)
 
 
 ## The truck on the road. Whoever is at the wheel sits in the cab and goes with it; anyone standing
@@ -644,21 +690,19 @@ func _show_jacks(delta: float) -> void:
 			node.set_meta("fresh", false)
 			was = node.global_position
 		if hand != null:
-			var back: Vector3 = node.global_position - hand.global_position
-			back.y = 0.0
-			if back.length() > 6.0:
-				back = (list[i][0] as Vector3) - hand.global_position
-				back.y = 0.0
-			if back.length() > 0.05:
-				back = back.normalized()
-				node.global_position = hand.global_position + back * Objectives.JACK_TRAIL
-				node.rotation.y = lerp_angle(node.rotation.y, atan2(-back.x, -back.z), minf(1.0, delta * 12.0))
+			# ridden: under their feet, forks the way they are going
+			var feet := hand.global_position
+			var went_to: Vector3 = feet - was
+			went_to.y = 0.0
+			if went_to.length() > 0.004 and went_to.length() < 3.0:
+				node.rotation.y = lerp_angle(node.rotation.y, atan2(-went_to.x, -went_to.z), minf(1.0, delta * 7.0))
+			node.global_position = feet + node.global_transform.basis.z * 0.25
 		else:
 			var to: Vector3 = list[i][0]
 			node.global_position = to if node.global_position.distance_to(to) > 6.0 else node.global_position.lerp(to, minf(1.0, delta * 8.0))
 			node.rotation.y = lerp_angle(node.rotation.y, float(list[i][1]), minf(1.0, delta * 8.0))
 		var went := (node.global_position - was).dot(node.global_transform.basis.z)
-		_pose_jack(node, hand != null, went / maxf(delta, 0.001), delta, 0.0)
+		_pose_jack(node, false, went / maxf(delta, 0.001), delta, 0.0)
 
 
 ## Handle down in a hand and up when it is left; wheels turning with the ground; forks pumped up under a load.
@@ -714,11 +758,15 @@ func use_prompt() -> String:
 	var has_jack: bool = int(st.get("docked", -2)) != -1
 	var hauling: bool = stage in [Objectives.HAUL_1, Objectives.HAUL_2]
 	if _my_jack() >= 0:
-		return "LEAVE THE PALLET JACK HERE" + ("   (or walk it to the crate)" if Net.team_of(me) == 0 else "")
+		return "STEP OFF THE PALLET JACK" + ("   (or ride it up to the crate)" if Net.team_of(me) == 0 else "")
+	if stage == Objectives.TEST and Net.team_of(me) == 0 and st.get("sticker", Vector3.INF) == Vector3.INF and is_instance_valid(_install) and near < 4.0:
+		var local: Vector3 = _install.global_transform.affine_inverse() * game.local_player.global_position
+		var ok: bool = absf(local.x) <= Objectives.STICKER_SIDE and -local.z >= Objectives.STICKER_NEAR and -local.z <= Objectives.STICKER_FAR
+		return "PUT THE FLOOR STICKER DOWN HERE" if ok else "STICKER: stand about a metre in front of the screen"
 	var free := _free_jack()
 	var loose := ""
 	if float(free[1]) < Objectives.JACK_GRAB:
-		loose = "TAKE THIS PALLET JACK" if _team_jacks(Net.team_of(me)) < Objectives.JACK_HOLD_MAX else ""
+		loose = "RIDE THIS PALLET JACK" if _team_jacks(Net.team_of(me)) < Objectives.JACK_HOLD_MAX else ""
 	if Net.team_of(me) != 0:
 		if hauling and has_jack and int(st.get("docked", -2)) >= 0 and int(st["hauler"]) == 0 and near < Objectives.JACK_GRAB:
 			return "PULL THE PALLET JACK OUT FROM UNDER IT"
@@ -732,7 +780,7 @@ func use_prompt() -> String:
 			return "DRIVE THE TRUCK"
 	if stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 		if int(st["hauler"]) == me:
-			return "LET GO OF THE PALLET JACK"
+			return "LET GO OF THE PALLET JACK" + ("   (get behind it and push it onto the lift)" if st.get("push", false) else "")
 		if int(st["hauler"]) == 0 and near < Objectives.JACK_GRAB:
 			return "TAKE THE PALLET JACK   (walk the marked route and it follows)"
 	elif stage == Objectives.UNPACK:

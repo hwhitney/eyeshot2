@@ -62,6 +62,9 @@ var force_active := false
 var frozen := false
 ## Set by the game: a heavy weapon with its barrels turning slows the walk.
 var speed_scale := 1.0
+## Above zero the walk has weight: speed is eased toward at this many m/s2 (and away at half of it),
+## with no sprint, crouch or slide. Pulling the kiosk and riding a pallet jack set it every frame.
+var glide := 0.0
 ## Recoil: a transient camera kick that settles, and a brief FOV punch.
 var view_kick := 0.0
 ## A blast nearby: the view shudders and settles (0..1). Set through jolt().
@@ -140,7 +143,9 @@ func _physics_process(delta: float) -> void:
 		if squinting:
 			speed *= SQUINT_SPEED_FACTOR
 		speed *= speed_scale
-		if wish != Vector3.ZERO:
+		if glide > 0.0:
+			horizontal = horizontal.move_toward(wish * RUN_SPEED * speed_scale, (glide if wish != Vector3.ZERO else glide * 0.5) * delta)
+		elif wish != Vector3.ZERO:
 			horizontal = wish * speed          # instant acceleration
 		else:
 			horizontal = horizontal.move_toward(Vector3.ZERO, GROUND_STOP * delta)

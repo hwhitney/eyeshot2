@@ -764,6 +764,8 @@ func _process(delta: float) -> void:
 		_prompt.text = "E   SWITCH TO LOW DATA MODE"
 	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) in [3, 5]:
 		_prompt.text = "SOMEONE IS FIXING THIS KIOSK"
+	elif game.near_station >= 0 and game.objective_view != null and game.objective_view.is_install(game.near_station):
+		_prompt.text = "E   RUN THE INSTALL TEST\npass it to finish the delivery"
 	elif game.near_station >= 0:
 		_prompt.text = "E   BEGIN VISION TEST\npass for full health and armor"
 	elif game.near_prop >= 0:
