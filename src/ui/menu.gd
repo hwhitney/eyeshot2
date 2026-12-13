@@ -534,7 +534,7 @@ func _fill_locker() -> void:
 	_hat_grid.add_child(none)
 	for id: String in Cosmetics.HATS:
 		var b := Button.new()
-		var mine: bool = Prefs.owned.has("hat:" + id)
+		var mine: bool = Prefs.owns("hat:" + id)
 		var rarity := int(Cosmetics.HATS[id][1])
 		b.text = str(Cosmetics.HATS[id][0])
 		b.disabled = not mine
@@ -546,7 +546,7 @@ func _fill_locker() -> void:
 		if not Cosmetics.has_spray(id):
 			continue
 		var b := Button.new()
-		var mine: bool = Prefs.owned.has("spray:" + id)
+		var mine: bool = Prefs.owns("spray:" + id)
 		var rarity := int(Cosmetics.SPRAYS[id][1])
 		b.custom_minimum_size = Vector2(41, 41)
 		b.icon = Cosmetics.spray_texture(id)
@@ -612,7 +612,8 @@ func _page_settings() -> Control:
 		row.add_child(slider)
 		row.add_child(shown)
 		col.add_child(row)
-	for spec: Array in [["FULL SCREEN", &"fullscreen", ""], ["COMPANY IN-JOKES", &"easter_eggs", "board scribbles, crate stencils, kiosk quirks"]]:
+	for spec: Array in [["FULL SCREEN", &"fullscreen", ""], ["COMPANY IN-JOKES", &"easter_eggs", "board scribbles, crate stencils, kiosk quirks"],
+			["UNLOCK EVERYTHING", &"unlock_all", "for testing: wear any hat or spray without finding it"]]:
 		var check := CheckButton.new()
 		check.text = spec[0] + ("   " + spec[2] if spec[2] != "" else "")
 		check.button_pressed = bool(Prefs.get(spec[1]))

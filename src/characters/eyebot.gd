@@ -191,8 +191,13 @@ func set_hat(value: String) -> void:
 	if _head == null:
 		return
 	if _hat_node != null:
+		# Off the head now, not at the end of the frame: the crown is measured below, and
+		# the old hat must not be mistaken for part of the skull (each new one sat higher).
+		if _hat_node.get_parent() != null:
+			_hat_node.get_parent().remove_child(_hat_node)
 		_hat_node.queue_free()
 		_hat_node = null
+	_hat_spin = null
 	_hat_node = Cosmetics.make_hat(hat)
 	if _hat_node == null:
 		return

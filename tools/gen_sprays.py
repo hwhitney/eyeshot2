@@ -2,7 +2,7 @@
 
     python tools/gen_sprays.py
 
-Output (committed): art/sprays/plate.png, amsler.png, tumbling.png, landolt.png
+Output (committed): art/sprays/plate.png, amsler.png, tumbling.png, landolt.png, snellen.png
 """
 import math
 import os
@@ -111,4 +111,14 @@ for i, (cx, size, gap) in enumerate(((120, 200, 0), (310, 130, 90), (440, 84, 22
                (cx + ux * size - px * w, cy + uy * size - py * w), (cx - px * w, cy - py * w)], fill=(0, 0, 0, 0))
     d.ellipse((cx - inner, cy - inner, cx + inner, cy + inner), fill=(0, 0, 0, 0))
 c_card.save(os.path.join(OUT, "landolt.png"))
+# --- Snellen chart: six rows, each smaller, all of them inside the card
+chart = Image.new("RGBA", (400, 512), (0, 0, 0, 0))
+d = ImageDraw.Draw(chart)
+d.rounded_rectangle((8, 8, 392, 504), 16, fill=(244, 243, 238, 255), outline=INK, width=6)
+y = 30
+for letters, size in (("E", 138), ("F P", 92), ("T O Z", 70), ("L P E D", 52), ("P E C F D", 40), ("E D F C Z P", 30)):
+    d.text((200, y), letters, font=font(size), fill=INK, anchor="mt")
+    y += int(size * 0.74) + 20
+assert y - 20 < 490, y
+chart.save(os.path.join(OUT, "snellen.png"))
 print("sprays written to", OUT)

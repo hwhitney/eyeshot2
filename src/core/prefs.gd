@@ -18,11 +18,14 @@ var easter_eggs := true
 var hat := ""
 var spray := "wordmark"
 var owned: Array = []
+## Testing switch: every hat and spray can be worn whether or not it has been found. What has
+## really been found is still kept, so switching this off goes back to the true collection.
+var unlock_all := true
 var loot_in := 3
 ## Service record: lifetime counts on this machine ("kills", "eyeshots", "rounds", "wins", ...). Shown in the locker.
 var career: Dictionary = {}
 var _career_dirty := false
-const SAVED: Array[String] = ["sensitivity", "fov", "brightness", "volume", "fullscreen", "easter_eggs", "hat", "spray", "owned", "loot_in", "career"]
+const SAVED: Array[String] = ["sensitivity", "fov", "brightness", "volume", "fullscreen", "easter_eggs", "hat", "spray", "owned", "unlock_all", "loot_in", "career"]
 
 
 func _ready() -> void:
@@ -37,6 +40,7 @@ func _ready() -> void:
 		hat = str(cfg.get_value(SECTION, "hat", hat))
 		spray = str(cfg.get_value(SECTION, "spray", spray))
 		owned = Array(cfg.get_value(SECTION, "owned", owned))
+		unlock_all = bool(cfg.get_value(SECTION, "unlock_all", unlock_all))
 		loot_in = int(cfg.get_value(SECTION, "loot_in", loot_in))
 		var kept: Variant = cfg.get_value(SECTION, "career", {})
 		if kept is Dictionary:
@@ -45,6 +49,10 @@ func _ready() -> void:
 		if not owned.has(starter):
 			owned.append(starter)
 	_apply()
+
+
+func owns(item: String) -> bool:
+	return unlock_all or owned.has(item)
 
 
 ## Set one preference by name, apply it and save.
