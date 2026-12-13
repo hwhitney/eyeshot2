@@ -164,7 +164,8 @@ func _record_state() -> void:
 		rows.append({"n": _name(id), "p": [snappedf(pos.x, 0.1), snappedf(pos.y, 0.1), snappedf(pos.z, 0.1)],
 			"yaw": snappedf(rad_to_deg(float(last["yaw"])), 1.0), "hp": s["hp"], "armor": s["armor"], "alive": s["alive"],
 			"aid": str(s["aid"]), "held": str(held["id"]), "mag": held["mag"], "v": snappedf(float(last["speed"]), 0.1)})
-	record("state", {"players": rows, "round_left": snappedf(maxf(0.0, (game.server.round_ends_msec - Time.get_ticks_msec()) / 1000.0), 1.0)})
+	var objective: Dictionary = game.server.objectives.st if game.server.objectives != null else {}
+	record("state", {"players": rows, "objective": str(objective), "mode": str(Net.settings.get("mode", "solo")), "level": Net.level_id(), "round_left": snappedf(maxf(0.0, (game.server.round_ends_msec - Time.get_ticks_msec()) / 1000.0), 1.0)})
 
 
 # ------------------------------------------------------------------ steering

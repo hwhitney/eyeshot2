@@ -97,8 +97,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		head.rotation.x = clampf(head.rotation.x - event.relative.y * sens, -1.5, 1.5)
 
 
+const STICK_TURN := 3.6        ## radians a second with the right stick hard over
+const STICK_TILT := 2.3
+
 func _physics_process(delta: float) -> void:
 	var active := not frozen and (force_active or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
+	if active and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var look := Controls.look_stick()
+		if look != Vector2.ZERO:
+			var ease := Prefs.sensitivity * lerpf(1.0, scope_fov / maxf(Prefs.fov, 1.0), scope)
+			rotate_y(-look.x * STICK_TURN * ease * delta)
+			head.rotation.x = clampf(head.rotation.x - look.y * STICK_TILT * ease * delta, -1.5, 1.5)
 	var input := Input.get_vector(&"move_left", &"move_right", &"move_forward", &"move_back") if active else Vector2.ZERO
 	var wish := (global_transform.basis * Vector3(input.x, 0.0, input.y))
 	wish.y = 0.0

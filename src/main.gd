@@ -242,6 +242,24 @@ func _process(_delta: float) -> void:
 			print("AUTOTEST %s after %d s: score %s, state %s" % [obj.mode, (Time.get_ticks_msec() - _probe_msec) / 1000, obj.score, obj.st])
 			_args.erase("probe")
 			_finish(moved)
+	if _game != null and _args.get("probe", "") == "objlog" and _game.server != null and _game.server.objectives != null:
+		# Play-test log: robots play an objective mode for a whole round; a line every ten seconds and one at the end.
+		var obj: RefCounted = _game.server.objectives
+		var now := Time.get_ticks_msec()
+		if _probe_msec == 0:
+			_probe_msec = now
+			_objlog_next = now + 10000
+			print("OBJLOG %s %s start: ends %s, hills %s" % [obj.mode, Net.level_id(), obj._bases, obj._hills])
+		if now >= _objlog_next:
+			_objlog_next = now + 10000
+			var kills := [0, 0]
+			for id: int in _game.server.scores:
+				kills[maxi(Net.team_of(id), 0)] += int(_game.server.scores[id]["kills"])
+			print("OBJLOG %s %s t=%d score %s kills %s %s" % [obj.mode, Net.level_id(), (now - _probe_msec) / 1000, obj.score, kills, obj.st])
+		if not _game.server.round_active:
+			print("OBJLOG %s %s END after %d s: %s (won outright: %s)" % [obj.mode, Net.level_id(), (now - _probe_msec) / 1000, obj.summary(), obj.over])
+			_args.erase("probe")
+			_finish(true)
 	if _game != null and _args.get("probe", "") == "hunted" and _game.stats["deaths"] > 0:
 		print("AUTOTEST bots found and killed the hosting player")
 		_args.erase("probe")
@@ -372,6 +390,7 @@ func _run_discover_test() -> void:
 
 var _friendly_from := 0
 var _levels_seen := 0
+var _objlog_next := 0
 var _probe_msec := 0
 var _probe_from := Vector3.ZERO
 var _perf_worst := 0.0

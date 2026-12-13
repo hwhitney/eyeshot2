@@ -84,6 +84,10 @@ def main():
     elif latest:
         out["others"] = [brief(p) for p in latest]
 
+    if states:
+        out["mode"] = states[-1].get("mode")
+        out["level"] = states[-1].get("level")
+        out["objective"] = states[-1].get("objective")
     attacks = {}
     for e in events:
         kind = e.get("e")
@@ -105,7 +109,7 @@ def main():
                 out["events"].append(e)
             continue
         if me:
-            involved = me in (e.get("who"), e.get("victim"), e.get("attacker")) or kind in ("start", "end", "round")
+            involved = me in (e.get("who"), e.get("victim"), e.get("attacker")) or kind in ("start", "end", "round", "objective")
             if not involved:
                 continue
         out["events"].append(e)

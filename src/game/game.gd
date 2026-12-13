@@ -423,6 +423,11 @@ func _physics_process(delta: float) -> void:
 		for slot in 3:
 			if Input.is_action_just_pressed(StringName("weapon_%d" % (slot + 1))):
 				_switch_to(slot)
+		if Input.is_action_just_pressed(&"weapon_next"):
+			for step in [1, 2]:
+				if loadout.has((held + step) % 3):
+					_switch_to((held + step) % 3)
+					break
 		if Input.is_action_just_pressed(&"reload"):
 			_ask_reload()
 		if Input.is_action_just_pressed(&"drop_aid"):

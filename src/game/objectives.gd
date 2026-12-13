@@ -182,6 +182,7 @@ func tick(now: int, delta: float) -> void:
 
 func _note(text: String, side: int = -1) -> void:
 	game.broadcast(&"_ev_obj_note", [text, side])
+	server._tap("objective", {"mode": mode, "text": text, "score": [snappedf(score[0], 0.1), snappedf(score[1], 0.1)]})
 
 
 func _send() -> void:
