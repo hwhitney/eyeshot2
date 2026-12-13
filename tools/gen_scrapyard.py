@@ -176,6 +176,8 @@ for i, cy in enumerate((-26.0, -17.0, -3.0, 6.0)):
     solid(f"Berm{i}Solid", (BERM_X - 1.9, cy - 4.5, 0), (BERM_X + 1.9, cy + 4.5, 2.6))
     # the pile is fatter than that below its shoulders. Kept too high to hop onto, so the berm is no easier to climb.
     solid(f"Berm{i}Skirt", (BERM_X - 2.4, cy - 4.45, 0), (BERM_X + 2.4, cy + 4.45, 2.35))
+    # and its junk stands proud of the flat top along the middle
+    solid(f"Berm{i}Crown", (BERM_X - 1.0, cy - 4.0, 2.6), (BERM_X + 1.0, cy + 4.0, 3.45))
 CX, CY = 20.0, -10.0
 model("Compactor", "compactor", CX, CY)
 solid("CompactorAnvil", (CX - 4.0, CY + 2.0, 0), (CX + 4.0, CY + 2.4, 3.2))
@@ -196,6 +198,8 @@ solid("Gate0Solid", (27.95, 9.68, 0), (32.05, 9.88, 2.9))
 # ---- north: the heap, and the row where dead kiosks are stood ----
 model("Heap", "heap", 0.0, 22.0, parent="Junk")
 solid("HeapSolid", (-2.4, 19.6, 0), (2.4, 24.4, 3.0))
+solid("HeapFoot", (-3.7, 20.2, 0), (3.7, 24.0, 1.3))                              # the spill round its foot
+solid("HeapCrown", (-1.3, 20.7, 3.0), (1.3, 23.3, 3.85))
 solid("HeapSkirt", (-3.0, 20.6, 0), (3.0, 23.4, 1.6))
 solid("HeapSkirtNS", (-1.4, 18.9, 0), (1.4, 25.1, 1.6))                          # the heap is round: these fill out the square
 lsolid("HeapDiag", 0.0, 22.0, 0.0, 45, (-2.4, -2.4, 0), (2.4, 2.4, 1.6))

@@ -82,6 +82,24 @@ def marker(parent, name, x, y, z=0.0, yaw=0.0):
     nodes.append(f'[node name="{name}" type="Marker3D" parent="{parent}"]\ntransform = {fmt(ry(yaw), g(x, y, z))}\n')
 
 
+def ramp_frame(name, x, y, yaw, pitch, length):
+    """The parts of the steel ramp that are drawn but are not its deck: the stringers under its kerbs,
+    the three pairs of legs and the tie across each pair."""
+    for k, side in enumerate((-1.14, 1.14)):
+        lsolid(f"{name}Stringer{k}", x, y, 0.0, yaw, (side - 0.06, 0.0, -0.33), (side + 0.06, length, 0.0), pitch)
+    for j, ly in enumerate((2.2, 3.8, 5.5)):
+        top = ly * RAMP_RISE / RAMP_RUN - 0.22
+        for k, sx in enumerate((-0.95, 0.95)):
+            lsolid(f"{name}Leg{j}{k}", x, y, 0.0, yaw, (sx - 0.05, ly - 0.05, 0.0), (sx + 0.05, ly + 0.05, top))
+        lsolid(f"{name}Tie{j}", x, y, 0.0, yaw, (-0.95, ly - 0.035, top * 0.55 - 0.035), (0.95, ly + 0.035, top * 0.55 + 0.035))
+
+
+def lid(name, x, y, z, yaw):
+    """The lid an opened crate has standing against its back, leaning away: three steps of collision up its slope."""
+    for k, (z0, z1, out) in enumerate(((0.0, 0.37, 0.19), (0.37, 0.74, 0.28), (0.74, 1.10, 0.36))):
+        lsolid(f"{name}Lid{k}", x, y, z, yaw, (-CRATE_W / 2 - out, -CRATE_L / 2 + 0.05, z0), (-CRATE_W / 2, CRATE_L / 2 - 0.05, z1))
+
+
 def stack(name, x, y, yaw, high=1):
     """Containers one on another, and the one box of collision for the lot. yaw 0 lies north-south, 90 east-west."""
     for level in range(high):
@@ -147,7 +165,8 @@ for i, (x, y) in enumerate(((-3.03, 12.78), (3.03, 12.78), (-3.03, 15.22), (3.03
 for i, (x, y) in enumerate(((22.0, 12.78), (28.06, 12.78), (22.0, 15.22), (28.06, 15.22))):
     stack(f"BlockB{i}", x, y, 90)
 GY, GW = 14.0, 2.2
-for name, x0, x1 in (("GangwayW", -22.06, -6.06), ("GangwayE", 6.06, 18.97)):
+GANGWAYS = (("GangwayW", -22.06, -6.06), ("GangwayE", 6.06, 18.97))
+for name, x0, x1 in GANGWAYS:
     solid(name, (x0 - 0.3, GY - GW / 2, DECK - 0.12), (x1 + 0.3, GY + GW / 2, DECK))
     for k, y in enumerate((GY - GW / 2 + 0.04, GY + GW / 2 - 0.04)):
         solid(f"{name}Rail{k}", (x0, y - 0.04, DECK), (x1, y + 0.04, DECK + 1.08))
@@ -218,7 +237,8 @@ model("Forklift0", "forklift", -32.5, -1.0, 0.0, 90, parent="Props")
 lsolid("Forklift0Solid", -32.5, -1.0, 0.0, 90, (-0.62, -1.1, 0), (0.62, 1.5, 2.2))
 for i, (x, y, yaw) in enumerate(((-4.0, 6.0, 30), (25.0, -5.5, 120), (-12.0, 20.0, -40))):
     model(f"PalletJack{i}", "pallet_jack", x, y, 0.0, yaw, parent="Props")
-for i, (x, y, yaw) in enumerate(((-30.0, -26.5, 90), (30.0, 6.5, 90))):
+OPENED = ((-30.0, -26.5, 90), (30.0, 6.5, 90))
+for i, (x, y, yaw) in enumerate(OPENED):
     nodes.append(f'[node name="Opened{i}" type="Node3D" parent="Props"]\ntransform = {fmt(ry(yaw), g(x, y))}\n')
     nodes.append(f'[node name="Crate" parent="Props/Opened{i}" instance=ExtResource("open_crate")]\n')
     nodes.append(f'[node name="Kiosk" parent="Props/Opened{i}" instance=ExtResource("kiosk")]\n'
@@ -231,6 +251,24 @@ for i, (x, y, yaw) in enumerate(((-22.0, 10.0, 90), (3.5, -10.78, 0), (0.0, 11.5
     model(f"Extinguisher{i}", "extinguisher", x, y, 0.0, yaw, parent="Props")
 marker("Props", "Breaker0", 13.0, 6.74, 0.0, 0)              # on the south face of the two-high stack by the lane
 
+# ---- drawn, and until now not solid (tests/clip_scan.gd finds such places). Kept after every other box so no shape is renumbered ----
+for name, x, y, yaw in RAMPS:
+    ramp_frame(name, x, y, yaw, pitch, length)
+for i, (x, y, yaw) in enumerate(OPENED):
+    lid(f"Opened{i}", x, y, 0.0, yaw)
+# under each gangway: the trestle's head beam and its brace from one foot to the other head
+for name, x0, x1 in GANGWAYS:
+    mid = (x0 + x1) / 2
+    solid(f"{name}Head", (mid - 0.08, GY - 0.95, DECK - 0.54), (mid + 0.08, GY + 0.95, DECK - 0.36))
+    rise, run = DECK - 0.9, 1.9
+    lsolid(f"{name}Brace", mid, GY - 0.95, 0.3, 0, (-0.035, 0.0, -0.035), (0.035, math.hypot(run, rise), 0.035), math.degrees(math.atan2(rise, run)))
+# the ship's mooring lines, from the two bollards that hold her out to the quay edge
+for i, (x, to_x) in enumerate(((-22.5, -34.0), (-22.5, -29.0), (22.5, 38.0), (22.5, 43.0))):
+    dx, dy, dz = to_x - x, 6.7, (6.75, 7.15)[i % 2]
+    reach = math.sqrt(dx * dx + dy * dy + dz * dz) * 1.5 / dy            # as far as the edge, where the invisible wall stands
+    lsolid(f"Mooring{i}", x, HY - 1.5, 0.45, math.degrees(math.atan2(-dx, dy)), (-0.035, 0.0, -0.035), (0.035, reach, 0.035),
+           math.degrees(math.atan2(dz, math.hypot(dx, dy))))
+
 # ---- where things are ----
 SPAWNS = ((-34.3, 27, -90), (-17, 25.5, 180), (2, 27, 180), (18, 27, 180), (33.5, 27.5, 90), (33.5, 8, 90), (33, -4, 90), (33.5, -18, 90),
           (31, -28, 0), (19, -26.5, 0), (-9, -26.5, 0), (-27, -24.5, -90), (-33.5, -9.5, -90), (-33.5, 4.5, -90), (-10, 0, -90), (10, -5, 0))
@@ -242,7 +280,8 @@ marker("Spawns", f"Spawn{len(SPAWNS) + 1}", 25.0, 13.3, DECK + 0.1, 90)
 # Every gun there is, read from the game's data so a new one gets a place without anyone remembering to add it.
 SPAWN_WEAPON = "penlight"
 WEIGHT = {"opiagun": 3, "tonometer": 2, "astigmatism": 2, "dilator": 2}
-guns = sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, "data", "weapons")) if f.endswith(".tres") and f[:-5] != SPAWN_WEAPON)
+IN_SCRIPT = ("nystag", "occluder", "flipper")                   # guns added after this was laid out: the level script places them itself
+guns = sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, "data", "weapons")) if f.endswith(".tres") and f[:-5] != SPAWN_WEAPON and f[:-5] not in IN_SCRIPT)
 first = [gun for gun in guns]                                    # one of each before any second copy
 extra = [gun for gun in guns for _ in range(WEIGHT.get(gun, 1) - 1)]
 GUN_SPOTS = ((0, 0, 0), (0, 13.2, DECK), (-24.5, 17, DECK), (23.2, -17, DECK), (-28, -27.5, 0), (28, 20.5, 0), (-10, -23, 0), (12, -6.5, 0),

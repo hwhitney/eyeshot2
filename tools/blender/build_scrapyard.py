@@ -174,6 +174,7 @@ for i in range(26):
     a = i / 26 * math.tau + rng.uniform(-0.08, 0.08)
     d = rng.uniform(58, 80)
     r = rng.uniform(9, 16)
+    d = max(d, H * math.sqrt(2.0) + 1.5 * r + 1.0)      # all of it outside the fence, corners included
     s.sphere(r, "far" if i % 3 else "dirt", center=(math.cos(a) * d, math.sin(a) * d, -r * 0.3), scale=(1.5, 1.5, rng.uniform(0.5, 0.9)), steps=8)
 for px, py in ((-62, 48), (-20, 70), (38, 72), (70, 20), (66, -40), (10, -72), (-50, -62), (-74, -8)):
     for dx, dy in ((-1.6, -1.6), (1.6, -1.6), (1.6, 1.6), (-1.6, 1.6)):

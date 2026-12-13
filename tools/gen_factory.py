@@ -79,6 +79,21 @@ def marker(parent, name, x, y, z=0.0, yaw=0.0):
     nodes.append(f'[node name="{name}" type="Marker3D" parent="{parent}"]\ntransform = {fmt(ry(yaw), g(x, y, z))}\n')
 
 
+def stair_frame(name, x, y, yaw):
+    """The parts of the stair model that are drawn but are not its flight: the two pairs of legs and the tie across each pair."""
+    for j, ly in enumerate((3.0, 5.6)):
+        top = ly * STAIR_RISE / STAIR_RUN - 0.3
+        for k, sx in enumerate((-1.0, 1.0)):
+            lsolid(f"{name}Leg{j}{k}", x, y, 0.0, yaw, (sx - 0.08, ly - 0.08, 0.0), (sx + 0.08, ly + 0.08, top))
+        lsolid(f"{name}Tie{j}", x, y, 0.0, yaw, (-1.0, ly - 0.035, top * 0.5 - 0.035), (1.0, ly + 0.035, top * 0.5 + 0.035))
+
+
+def lid(name, x, y, z, yaw):
+    """The lid an opened crate has standing against its back, leaning away: three steps of collision up its slope."""
+    for k, (z0, z1, out) in enumerate(((0.0, 0.37, 0.19), (0.37, 0.74, 0.28), (0.74, 1.10, 0.36))):
+        lsolid(f"{name}Lid{k}", x, y, z, yaw, (-CRATE_W / 2 - out, -CRATE_L / 2 + 0.05, z0), (-CRATE_W / 2, CRATE_L / 2 - 0.05, z1))
+
+
 OWN = ("shell", "fitout", "catwalk", "stairs", "press", "oven", "cnc", "bins", "toolchest", "ctrl", "console", "welder", "booth", "lift_shaft")
 WARE = ("pallet_jack", "pallets", "open_crate", "cabinet", "extinguisher", "forklift")
 header = ['[gd_scene format=3]\n', '[ext_resource type="Script" path="res://levels/factory/factory.gd" id="1"]',
@@ -149,7 +164,8 @@ for i, (x, y) in enumerate(POSTS):
     solid(f"Post{i}", (x - 0.13, y - 0.13, 0), (x + 0.13, y + 0.13, DECK - 0.2))
 pitch = math.degrees(math.atan2(STAIR_RISE, STAIR_RUN))
 length = math.hypot(STAIR_RUN, STAIR_RISE)
-for name, x, y, yaw in (("StairNW", -33.7, 17.5, 0), ("StairS", 1.3, -23.9, -90)):
+STAIRS = (("StairNW", -33.7, 17.5, 0), ("StairS", 1.3, -23.9, -90))
+for name, x, y, yaw in STAIRS:
     model(name, "stairs", x, y, 0.0, yaw)
     lsolid(name + "Solid", x, y, 0.0, yaw, (-1.1, 0.0, -0.2), (1.1, length + 0.2, 0.0), pitch)
     for k, side in enumerate((-1.12, 1.12)):
@@ -236,7 +252,8 @@ model("Forklift0", "forklift", -13.5, -27.0, 0.0, 180, parent="Props")
 lsolid("Forklift0Solid", -13.5, -27.0, 0.0, 180, (-0.62, -1.1, 0), (0.62, 1.5, 2.2))
 for i, (x, y, yaw) in enumerate(((-17.0, -16.0, 30), (15.0, 4.2, 120), (25.5, 3.0, -40))):
     model(f"PalletJack{i}", "pallet_jack", x, y, 0.0, yaw, parent="Props")
-for i, (x, y, yaw) in enumerate(((-28.5, -27.6, 90), (24.0, -28.0, 90))):
+OPENED = ((-28.5, -27.6, 90), (24.0, -28.0, 90))
+for i, (x, y, yaw) in enumerate(OPENED):
     nodes.append(f'[node name="Opened{i}" type="Node3D" parent="Props"]\ntransform = {fmt(ry(yaw), g(x, y))}\n')
     nodes.append(f'[node name="Crate" parent="Props/Opened{i}" instance=ExtResource("open_crate")]\n')
     nodes.append(f'[node name="Kiosk" parent="Props/Opened{i}" instance=ExtResource("kiosk")]\n'
@@ -247,6 +264,29 @@ for i, (x, y, yaw) in enumerate(((-28.5, -27.6, 90), (24.0, -28.0, 90))):
 for i, (x, y, yaw) in enumerate(((-34.9, 2.0, 90), (34.9, -12.0, -90), (0.0, -29.9, 180), (14.0, 29.9, 0), (-10.0, 29.9, 0))):
     model(f"Extinguisher{i}", "extinguisher", x, y, 0.0, yaw, parent="Props")
 marker("Props", "Breaker0", 34.88, 2.5, 0.0, -90)
+
+# ---- drawn, and until now not solid (tests/clip_scan.gd finds such places). Kept after every other box so no shape is renumbered ----
+for name, x, y, yaw in STAIRS:
+    stair_frame(name, x, y, yaw)
+for i, (x, y, yaw) in enumerate(OPENED):
+    lid(f"Opened{i}", x, y, 0.0, yaw)
+# the test bay's rig: four posts, the frame they carry at head height, the light strip under its two long sides
+for i, y in enumerate((14.0, 20.0)):
+    for k, x in enumerate((-31.2, -23.2)):
+        solid(f"RigPost{i}{k}", (x - 0.08, y - 0.08, 0), (x + 0.08, y + 0.08, 3.0))
+    solid(f"RigBeam{i}", (-31.28, y - 0.08, 3.0), (-23.12, y + 0.08, 3.16))
+    solid(f"RigGlow{i}", (-30.6, y - 0.05, 2.9), (-23.8, y + 0.05, 3.0))
+for i, x in enumerate((-31.2, -23.2)):
+    solid(f"RigSide{i}", (x - 0.08, 14.08, 3.0), (x + 0.08, 19.92, 3.16))
+# services under the roof, where a jump from the catwalk or its rails reaches: the three pipes, the gas drop to the welder
+# (its level run across line A is left open: solid, it would be a way over the line), the trusses' bottom chords. The cable
+# trays over the lines are left open too: solid, they are a 48 m ledge that a jump from the bridge's handrail reaches
+for i, (y, r) in enumerate(((-1.2, 0.16), (-0.6, 0.11), (15.0, 0.13))):
+    solid(f"Pipe{i}", (-HX, y - r, 8.3 - r), (HX, y + r, 8.3 + r))
+solid("GasDrop0", (1.92, -1.28, 3.12), (2.08, -1.12, 8.14))
+solid("GasDrop1", (1.92, -9.68, 1.6), (2.08, -9.52, 3.28))
+for i, x in enumerate((-28.0, -14.0, 0.0, 14.0, 28.0)):
+    solid(f"Truss{i}", (x - 0.1, -HY, 8.8), (x + 0.1, HY, 9.0))
 
 # ---- where things are ----
 SPAWNS = ((-32, -14.5, -90), (-21, -27.5, 0), (-5, -27, 0), (16.5, -27.5, 0), (32, -27.5, 90), (33, -13, 90), (30, 0, 90), (20, 12.2, 180),
@@ -259,7 +299,8 @@ marker("Spawns", f"Spawn{len(SPAWNS) + 1}", 10, 14, DECK + 0.1, 180)
 # Every gun there is, read from the game's data so a new one gets a place without anyone remembering to add it.
 SPAWN_WEAPON = "penlight"
 WEIGHT = {"opiagun": 3, "tonometer": 2, "astigmatism": 2, "dilator": 2}
-guns = sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, "data", "weapons")) if f.endswith(".tres") and f[:-5] != SPAWN_WEAPON)
+IN_SCRIPT = ("nystag", "occluder", "flipper")                   # guns added after this was laid out: the level script places them itself
+guns = sorted(f[:-5] for f in os.listdir(os.path.join(ROOT, "data", "weapons")) if f.endswith(".tres") and f[:-5] != SPAWN_WEAPON and f[:-5] not in IN_SCRIPT)
 first = [gun for gun in guns]                                    # one of each before any second copy
 extra = [gun for gun in guns for _ in range(WEIGHT.get(gun, 1) - 1)]
 GUN_SPOTS = ((-3, -3.2, 0), (10, 5, DECK), (-33, 27.5, DECK), (33, -23.6, DECK), (20, -17, 0), (-23, -25, 0), (29, 16.5, 0), (-27.3, 17, 0),
