@@ -233,15 +233,35 @@ func _process(_delta: float) -> void:
 		var obj: RefCounted = _game.server.objectives
 		if _probe_msec == 0:
 			_probe_msec = Time.get_ticks_msec()
-		var moved: bool = float(obj.score[0]) + float(obj.score[1]) > 0.5 or not obj._held.is_empty() or obj._cart_m > 3.0
+		var moved: bool = float(obj.score[0]) + float(obj.score[1]) > 0.5 or not obj._held.is_empty() or obj._m > 3.0
 		if obj.mode == "payload":
-			moved = obj._cart_m > 3.0
+			moved = obj._m > 3.0 or obj.stage > 0
 		if obj.mode == "ctf":
 			moved = int(obj._flags[0]["state"]) != 0 or int(obj._flags[1]["state"]) != 0 or float(obj.score[0]) + float(obj.score[1]) > 0.0
 		if moved or Time.get_ticks_msec() - _probe_msec > 80000:
 			print("AUTOTEST %s after %d s: score %s, state %s" % [obj.mode, (Time.get_ticks_msec() - _probe_msec) / 1000, obj.score, obj.st])
 			_args.erase("probe")
 			_finish(moved)
+	if _game != null and _args.get("probe", "") == "delivery" and _game.server != null and _game.server.objectives != null:
+		# The whole delivery with robots only. With --walkover every robot is violet, so nothing
+		# but the road itself can stop the kiosk: it must end up installed.
+		var obj: RefCounted = _game.server.objectives
+		var now := Time.get_ticks_msec()
+		if _probe_msec == 0:
+			_probe_msec = now
+			_objlog_next = -1
+			if _args.has("walkover"):
+				for id: int in Net.players:
+					Net.players[id]["team"] = 0
+		if int(obj.stage) != _objlog_next:
+			_objlog_next = int(obj.stage)
+			print("DELIVERY t=%d stage %d %s, crate at %s, %d%%" % [(now - _probe_msec) / 1000, obj.stage, obj.STAGE_NAMES[obj.stage], obj.cart_pos(), int(obj.score[0])])
+		if _args.has("walkover") and obj.stage == obj.TEST:
+			obj._advance(obj.DONE)         # the vision test needs a person at the keyboard
+		if obj.over or not _game.server.round_active or now - _probe_msec > int(_args.get("probe-seconds", "420")) * 1000:
+			print("AUTOTEST delivery after %d s: %s, stage %d, %d%%" % [(now - _probe_msec) / 1000, obj.summary(), obj.stage, int(obj.score[0])])
+			_args.erase("probe")
+			_finish(obj.stage == obj.DONE or not _args.has("walkover"))
 	if _game != null and _args.get("probe", "") == "objlog" and _game.server != null and _game.server.objectives != null:
 		# Play-test log: robots play an objective mode for a whole round; a line every ten seconds and one at the end.
 		var obj: RefCounted = _game.server.objectives

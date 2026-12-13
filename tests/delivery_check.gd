@@ -1,0 +1,459 @@
+extends SceneTree
+## Headless structural check of THE DELIVERY. No window, no network.
+##   godot --headless --path . --script res://tests/delivery_check.gd
+## Checks that the level holds everything in; that every spawn, pickup and
+## station stands on a surface in open space; that the level answers the KIOSK
+## RUN mode's questions (the route in three joined lines, the truck and its tail
+## lift, the install bay, the spawns for each side at each stage); that a box
+## the size of the crate on its pallet truck can be swept down both hauls and
+## the truck down its drive without touching anything; that the stairs can be
+## walked; and that a navigation mesh baked the way the robots bake theirs joins
+## every stage to the next and to the install bay.
+
+const SCENE := "res://levels/delivery/delivery.tscn"
+const CRATE := "res://art/levels/delivery/kiosk_crate.glb"
+const AIDS: Array[String] = ["glasses", "contacts", "health", "eyedrops", "clarity"]
+const HAUL_W := 2.2
+const HAUL_H := 2.8
+## The truck's swept box in its own space: over its mirrors, from the tail lift's toe to the bumper.
+const TRUCK_HALF := Vector3(1.45, 1.82, 4.9)
+const TRUCK_MID := Vector3(0, 2.12, -4.05)
+
+var _fails := 0
+var _space: PhysicsDirectSpaceState3D
+
+
+func _initialize() -> void:
+	var level: Node3D = (load(SCENE) as PackedScene).instantiate()
+	root.add_child(level)
+	for i in 4:
+		await physics_frame
+	_space = root.get_world_3d().direct_space_state
+	var truck: Node3D = level.payload_truck()
+	var body := truck.get_node_or_null("Body") as AnimatableBody3D
+	var skip: Array[RID] = []
+	if body != null:
+		skip.append(body.get_rid())
+
+	# 1. Sealed: level rays from places in every part of it all stop inside its walls.
+	var escaped := 0
+	var shots := 0
+	for origin: Vector3 in [Vector3(-80, 0, 0), Vector3(-62.5, 4.4, 0), Vector3(-48, 0, 10), Vector3(-20, 0, 8), Vector3(0, 4.9, -5), Vector3(10, 0, 19),
+			Vector3(20, 0, -19), Vector3(40, 0, 0), Vector3(70, 0, 0), Vector3(67.5, 3.4, 0), Vector3(84, 0, -12), Vector3(75, 0, 12)]:
+		for height: float in [0.4, 1.6, 4.0, 9.5, 14.0]:
+			for i in 72:
+				var from := Vector3(origin.x, minf(origin.y + height, 15.0), origin.z)
+				var hit := _ray(from, from + Vector3(sin(i * TAU / 72.0), 0.0, cos(i * TAU / 72.0)) * 400.0)
+				shots += 1
+				if hit.is_empty() or absf(hit["position"].x) > 101.5 or absf(hit["position"].z) > 21.5:
+					escaped += 1
+	_report("the level is sealed: no ray leaves it", escaped == 0, "%d of %d escaped" % [escaped, shots])
+	var b: AABB = level.bounds
+	_report("the level's bounds cover both ends and the footbridge", b.has_point(Vector3(-99.5, 0.1, 20)) and b.has_point(Vector3(99.5, 8.0, -20)), str(b))
+
+	# 2. Every marker stands on a surface, with head room, and not inside a solid.
+	var bad: PackedStringArray = []
+	var count := 0
+	var marks: Array[Node3D] = []
+	for holder_name: String in ["Spawns", "Pickups", "Stations"]:
+		for m: Node3D in level.get_node(holder_name).get_children():
+			count += 1
+			marks.append(m)
+			var p := m.global_position
+			var down := _ray(p + Vector3(0, 1.0, 0), p + Vector3(0, -1.5, 0))
+			var up := _ray(p + Vector3(0, 0.3, 0), p + Vector3(0, 2.3, 0))
+			var cramped := false
+			for side: Vector3 in [Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+				if not _ray(p + Vector3(0, 1.0, 0), p + Vector3(0, 1.0, 0) + side * 0.5).is_empty():
+					cramped = true
+			if down.is_empty() or absf(down["position"].y - p.y) > 0.25 or not up.is_empty() or cramped:
+				bad.append(str(m.name))
+	_report("all %d spawns, pickups and stations stand in open space" % count, bad.is_empty(), ", ".join(bad))
+
+	# 3. What the level carries: at every stage, eyewear of both kinds, two guns or more and health. Nothing the game does not have.
+	var Weapons: GDScript = load("res://src/weapons/weapons.gd")
+	var guns := {}
+	for def: Resource in Weapons.ALL:
+		guns[str(def.id)] = true
+	var unknown: PackedStringArray = []
+	var stage_has: Array = [{}, {}, {}]
+	var eyewear: Array[Vector3] = []
+	for p: Dictionary in level.pickup_points():
+		var kind := str(p["kind"])
+		if not guns.has(kind) and not AIDS.has(kind):
+			unknown.append(kind)
+		var x: float = (p["pos"] as Vector3).x
+		var stage := 0 if x < -38.0 else (1 if x < 30.0 else 2)
+		var key := "gun" if guns.has(kind) else kind
+		stage_has[stage][key] = int(stage_has[stage].get(key, 0)) + 1
+		if kind == "glasses" or kind == "contacts":
+			eyewear.append(p["pos"])
+	_report("no pickup names a thing the game does not have", unknown.is_empty(), ", ".join(unknown))
+	for stage in 3:
+		var has: Dictionary = stage_has[stage]
+		var reach: Array[float] = [0.0, 0.0]          # for each side: the furthest any of its spawns is from eyewear
+		for side in 2:
+			for x: Transform3D in level.payload_spawns(side, stage):
+				var nearest := 999.0
+				for e in eyewear:
+					nearest = minf(nearest, e.distance_to(x.origin))
+				reach[side] = maxf(reach[side], nearest)
+		_report("stage %d has eyewear by both sides' spawns, two guns or more, and health" % stage,
+			reach[0] < 14.0 and reach[1] < 14.0 and int(has.get("gun", 0)) >= 2 and int(has.get("health", 0)) >= 1,
+			"eyewear within %.0f m of every violet spawn and %.0f m of every amber one; %s" % [reach[0], reach[1], has])
+
+	# 4. The route: three lines on the floor, each starting where the last ended.
+	var route: Array = level.payload_route()
+	var ok_route := route.size() == 3
+	var lengths: PackedStringArray = []
+	if ok_route:
+		for line: PackedVector3Array in route:
+			if line.size() < 2:
+				ok_route = false
+			var length := 0.0
+			for i in range(1, line.size()):
+				length += line[i - 1].distance_to(line[i])
+			for pt: Vector3 in line:
+				if absf(pt.y) > 0.02:
+					ok_route = false
+			lengths.append("%.1f m in %d points" % [length, line.size()])
+	_report("payload_route() gives three lines of points on the floor", ok_route, ", ".join(lengths))
+	if not ok_route:
+		print("RESULT: %d FAILED" % (_fails))
+		quit(1)
+		return
+	var h1: PackedVector3Array = route[0]
+	var dr: PackedVector3Array = route[1]
+	var h2: PackedVector3Array = route[2]
+	var install: Transform3D = level.payload_install()
+	_report("the three lines join end to start, and end at the install bay",
+		h1[h1.size() - 1].distance_to(dr[0]) < 0.01 and dr[dr.size() - 1].distance_to(h2[0]) < 0.01 and h2[h2.size() - 1].distance_to(install.origin) < 0.01,
+		"gaps %.3f, %.3f, %.3f" % [h1[h1.size() - 1].distance_to(dr[0]), dr[dr.size() - 1].distance_to(h2[0]), h2[h2.size() - 1].distance_to(install.origin)])
+	var sharpest := 0.0
+	for line: PackedVector3Array in [h1, h2]:
+		for i in range(1, line.size() - 1):
+			sharpest = maxf(sharpest, rad_to_deg((line[i] - line[i - 1]).angle_to(line[i + 1] - line[i])))
+	var sharpest_drive := 0.0
+	for i in range(1, dr.size() - 1):
+		sharpest_drive = maxf(sharpest_drive, rad_to_deg((dr[i] - dr[i - 1]).angle_to(dr[i + 1] - dr[i])))
+	_report("no corner is taken in one sharp turn", sharpest <= 46.0 and sharpest_drive <= 12.0, "sharpest %.0f degrees on the hauls, %.1f on the drive" % [sharpest, sharpest_drive])
+
+	# 5. The crate's corridor: a box 2.2 m wide and 2.8 m high swept down both hauls touches nothing but the floor.
+	for pair: Array in [["HAUL 1", h1], ["HAUL 2", h2]]:
+		var line: PackedVector3Array = pair[1]
+		var hits: PackedStringArray = []
+		var box := BoxShape3D.new()
+		box.size = Vector3(HAUL_W, HAUL_H - 0.1, 0.5)
+		for i in range(1, line.size()):
+			var a := line[i - 1]
+			var c := line[i]
+			var steps := int(ceil(a.distance_to(c) / 0.2))
+			for k in steps + 1:
+				var at := a.lerp(c, float(k) / steps)
+				var what := _box_hit(box, Transform3D(Basis.looking_at((c - a).normalized(), Vector3.UP), at + Vector3(0, 0.1 + HAUL_H * 0.5, 0)), skip)
+				if what != "" and hits.size() < 6:
+					hits.append("%s at %.1f, %.1f" % [what, at.x, at.z])
+			if i < line.size() - 1:                       # the corner itself: the box turning from one heading to the next
+				var d0 := (c - a).normalized()
+				var d1 := (line[i + 1] - c).normalized()
+				for k in range(1, 4):
+					var what := _box_hit(box, Transform3D(Basis.looking_at(d0.slerp(d1, k / 4.0), Vector3.UP), c + Vector3(0, 0.1 + HAUL_H * 0.5, 0)), skip)
+					if what != "" and hits.size() < 6:
+						hits.append("%s turning at %.1f, %.1f" % [what, c.x, c.z])
+		_report("a box 2.2 m wide and 2.8 m high goes all the way down %s" % pair[0], hits.is_empty(), ", ".join(hits))
+
+	# 6. The truck: where the drive starts, facing down it, with a tail lift that goes up to its deck.
+	var first_dir := (dr[1] - dr[0]).normalized()
+	_report("the truck stands at the start of the drive, facing down it", truck.global_position.distance_to(dr[0]) < 0.01
+		and (-truck.global_transform.basis.z).dot(first_dir) > 0.999, "at %s, facing %s" % [truck.global_position, -truck.global_transform.basis.z])
+	var lift := truck.get_node_or_null("TailLift") as Node3D
+	level.truck_lift(0.0)
+	var low: Vector3 = level.truck_lift_point()
+	level.truck_lift(1.0)
+	var high: Vector3 = level.truck_lift_point()
+	var bed: Vector3 = level.truck_bed_point()
+	for i in 3:
+		await physics_frame
+	var on_lift := _ray(high + Vector3(0, 1.0, 0), high + Vector3(0, -0.5, 0))
+	var on_bed := _ray(bed + Vector3(0, 1.0, 0), bed + Vector3(0, -0.5, 0))
+	_report("the tail lift is a child of the truck, rests on the ground, and rises level with the deck",
+		lift != null and lift.get_parent() == truck and low.distance_to(dr[0]) < 0.08 and low.y < 0.08 and absf(high.y - bed.y) < 0.01
+		and not on_lift.is_empty() and on_lift["collider"] == body and absf(on_lift["position"].y - high.y) < 0.02,
+		"down at y %.2f, up at y %.2f, deck at y %.2f" % [low.y, high.y, bed.y])
+	level.truck_lift(0.0)
+	for i in 3:
+		await physics_frame
+	var lift_down := _ray(low + Vector3(0, 1.0, 0), low + Vector3(0, -0.5, 0))
+	var fwd := -truck.global_transform.basis.z
+	var right := truck.global_transform.basis.x
+	var into := _ray(low + Vector3(0, 2.2, 0) - fwd * 1.5, low + Vector3(0, 2.2, 0) + fwd * 12.0)
+	var across := _ray(bed + Vector3(0, 1.2, 0) + right * 5.0, bed + Vector3(0, 1.2, 0) - right * 5.0)
+	var above := _ray(bed + Vector3(0, 1.0, 0), bed + Vector3(0, 6.0, 0))
+	_report("the truck is solid and travels as one body: deck, sides, roof and bulkhead, open at the back",
+		body != null and body.get_parent() == truck and (body.collision_layer & 1) == 1 and not on_bed.is_empty() and on_bed["collider"] == body
+		and absf(on_bed["position"].y - bed.y) < 0.02 and not lift_down.is_empty() and lift_down["collider"] == body
+		and not into.is_empty() and into["collider"] == body and (into["position"] as Vector3).distance_to(low) > 6.5
+		and not across.is_empty() and across["collider"] == body and not above.is_empty() and above["collider"] == body
+		and (above["position"] as Vector3).y - bed.y >= 2.6,
+		"a look in through the back reaches %.1f m; %.2f m of head room over the deck" % [(into["position"] as Vector3).distance_to(low) if not into.is_empty() else -1.0,
+			((above["position"] as Vector3).y - bed.y) if not above.is_empty() else -1.0])
+	_report("the bed point is well inside the box", (bed - low).dot(fwd) > 2.5 and (bed - low).dot(fwd) < 5.5, "%.1f m in from the middle of the lift" % (bed - low).dot(fwd))
+
+	# 7. The drive: the truck's whole body, put at each point of its path and turned the way the path runs, touches nothing.
+	var truck_box := BoxShape3D.new()
+	truck_box.size = TRUCK_HALF * 2.0
+	var fouls: PackedStringArray = []
+	var tested := 0
+	for i in range(1, dr.size()):
+		var a := dr[i - 1]
+		var c := dr[i]
+		var d0 := (c - a).normalized()
+		var steps := int(ceil(a.distance_to(c) / 0.4))
+		for k in steps + 1:
+			var at := a.lerp(c, float(k) / steps)
+			var pose := Transform3D(Basis.looking_at(d0, Vector3.UP), at)
+			tested += 1
+			var what := _box_hit(truck_box, pose * Transform3D(Basis.IDENTITY, TRUCK_MID), skip)
+			if what != "" and fouls.size() < 6:
+				fouls.append("%s at %.1f, %.1f" % [what, at.x, at.z])
+		if i < dr.size() - 1:
+			var d1 := (dr[i + 1] - c).normalized()
+			for k in range(1, 4):
+				var pose := Transform3D(Basis.looking_at(d0.slerp(d1, k / 4.0), Vector3.UP), c)
+				var what := _box_hit(truck_box, pose * Transform3D(Basis.IDENTITY, TRUCK_MID), skip)
+				if what != "" and fouls.size() < 6:
+					fouls.append("%s turning at %.1f, %.1f" % [what, c.x, c.z])
+	_report("the truck's whole swept path down the drive is clear", fouls.is_empty(), "%d places tried%s" % [tested, "" if fouls.is_empty() else ": " + ", ".join(fouls)])
+	# and it is solid where the mode puts it: moved to the end of the drive, it blocks a look across the delivery bay
+	var last_dir := (dr[dr.size() - 1] - dr[dr.size() - 2]).normalized()
+	truck.global_transform = Transform3D(Basis.looking_at(last_dir, Vector3.UP), dr[dr.size() - 1])
+	for i in 3:
+		await physics_frame
+	var mid: Vector3 = truck.global_transform * Vector3(0, 2.0, -4.0)
+	var side_on := _ray(mid + truck.global_transform.basis.x * 6.0, mid - truck.global_transform.basis.x * 6.0)
+	_report("moved to the end of the drive, the truck is solid there", not side_on.is_empty() and side_on["collider"] == body
+		and (side_on["position"] as Vector3).distance_to(mid) < 1.4, "hit %s" % [side_on.get("position", Vector3.ZERO)])
+	truck.global_transform = Transform3D(Basis.looking_at(first_dir, Vector3.UP), dr[0])
+	for i in 3:
+		await physics_frame
+
+	# 8. The install bay, and the one kiosk station that stands in it.
+	var kiosks := 0
+	var at_install := false
+	var kinds := {}
+	for s: Dictionary in level.stations():
+		kinds[str(s["kind"])] = int(kinds.get(str(s["kind"]), 0)) + 1
+		if s["kind"] == &"kiosk":
+			kiosks += 1
+			at_install = (s["xform"] as Transform3D).is_equal_approx(install)
+	var station := level.get_node_or_null("Stations/kiosk_install") as Node3D
+	var front := _ray(install.origin + Vector3(0, 1.2, 0), install.origin + Vector3(0, 1.2, 0) - install.basis.z * 3.0)
+	var behind := _ray(install.origin + Vector3(0, 1.2, 0), install.origin + Vector3(0, 1.2, 0) + install.basis.z * 1.5)
+	_report("kiosk_install is the only kiosk station, stands at payload_install(), and faces out into the shop", station != null and kiosks == 1 and at_install
+		and install.basis.is_equal_approx(install.basis.orthonormalized()) and absf(install.origin.y) < 0.01 and front.is_empty() and not behind.is_empty()
+		and kinds.get("prk", 0) == 1 and kinds.get("lasik", 0) == 1, "%s; stations %s" % [install.origin, kinds])
+
+	# 9. Spawns: five or more for each side at each stage, violet by the cargo, amber well down the route and out of violet's sight.
+	var cargo: Array[Vector3] = [h1[0], dr[0], h2[0]]
+	var lines: Array[PackedVector3Array] = [h1 + dr, dr + h2, h2]
+	for group in 3:
+		var violet: Array[Transform3D] = level.payload_spawns(0, group)
+		var amber: Array[Transform3D] = level.payload_spawns(1, group)
+		var v_far := 0.0
+		for x: Transform3D in violet:
+			v_far = maxf(v_far, x.origin.distance_to(cargo[group]))
+		var a_min := 999.0
+		var a_max := 0.0
+		for x: Transform3D in amber:
+			var along := _along(lines[group], x.origin)
+			a_min = minf(a_min, along)
+			a_max = maxf(a_max, along)
+		var seen := 0
+		for v: Transform3D in violet:
+			for a: Transform3D in amber:
+				if _ray(v.origin + Vector3(0, 1.6, 0), a.origin + Vector3(0, 1.6, 0)).is_empty():
+					seen += 1
+		var facing := 0
+		for x: Transform3D in violet:
+			if (-x.basis.z).dot((_point_along(lines[group], 15.0) - x.origin).normalized()) > 0.0:
+				facing += 1
+		for x: Transform3D in amber:
+			if (-x.basis.z).dot((_nearest(lines[group], x.origin) - x.origin).normalized()) > -0.3 or (-x.basis.z).dot((cargo[group] - x.origin).normalized()) > 0.0:
+				facing += 1
+		_report("stage %d: five or more spawns a side, violet by the cargo, amber 30 to 45 m down the route and out of sight" % group,
+			violet.size() >= 5 and amber.size() >= 5 and v_far < 16.0 and a_min >= 28.0 and a_max <= 47.0 and seen == 0 and facing == violet.size() + amber.size(),
+			"%d violet within %.0f m of the cargo; %d amber %.0f to %.0f m along; %d sight lines open; %d of %d face the action" % [violet.size(), v_far, amber.size(),
+				a_min, a_max, seen, facing, violet.size() + amber.size()])
+	_report("spawn_points() gives all of them", level.spawn_points().size() >= 30, "%d" % level.spawn_points().size())
+
+	# 10. The crate: a pallet, four sides and a lid, each its own node hinged where it should be.
+	var crate: Node3D = (load(CRATE) as PackedScene).instantiate()
+	root.add_child(crate)
+	var pieces: PackedStringArray = []
+	var hinged := true
+	for piece: String in ["Pallet", "PanelN", "PanelE", "PanelS", "PanelW", "Lid"]:
+		var n := crate.get_node_or_null(piece) as Node3D
+		if n == null:
+			hinged = false
+			continue
+		pieces.append("%s %s" % [piece, n.position.snapped(Vector3.ONE * 0.01)])
+		if piece.begins_with("Panel") and (absf(n.position.y - 0.15) > 0.01 or absf(maxf(absf(n.position.x), absf(n.position.z)) - 0.475) > 0.01):
+			hinged = false
+		if piece == "Lid" and (absf(n.position.y - 2.4) > 0.01 or absf(n.position.z + 0.475) > 0.01):
+			hinged = false
+	var box_of := AABB()
+	var first := true
+	for mi: MeshInstance3D in crate.find_children("*", "MeshInstance3D", true, false):
+		var bb: AABB = mi.global_transform * mi.get_aabb()
+		box_of = bb if first else box_of.merge(bb)
+		first = false
+	_report("the crate has its pallet, four hinged sides and a lid, and is the size asked for", hinged and pieces.size() == 6 and absf(box_of.position.y) < 0.01
+		and box_of.size.y > 2.35 and box_of.size.y < 2.5 and box_of.size.x < 1.15 and box_of.size.z < 1.15, "%s; %s" % [box_of.size.snapped(Vector3.ONE * 0.01), ", ".join(pieces)])
+	crate.queue_free()
+
+	# 11. Stairs: each rises steadily, never a step too tall to walk.
+	for run: Array in [["the north stair to the gantry", Vector3(-72.3, 0, -16.0), Vector3(-64.6, 0, -16.0), 4.4], ["the south stair to the gantry", Vector3(-72.3, 0, 16.0), Vector3(-64.6, 0, 16.0), 4.4],
+			["the footbridge's north flight", Vector3(-9.2, 0, -11.4), Vector3(-0.9, 0, -11.4), 4.9], ["the footbridge's south flight", Vector3(9.2, 0, 1.4), Vector3(0.9, 0, 1.4), 4.9],
+			["the gallery's north flight", Vector3(74.3, 0, -4.15), Vector3(68.1, 0, -4.15), 3.4], ["the gallery's south flight", Vector3(74.3, 0, 4.15), Vector3(68.1, 0, 4.15), 3.4]]:
+		var ok := true
+		var last := -1.0
+		for k in 121:
+			var at: Vector3 = (run[1] as Vector3).lerp(run[2], k / 120.0)
+			var hit := _ray(at + Vector3(0, 6.5, 0), at + Vector3(0, -1.0, 0))
+			var h: float = hit["position"].y if not hit.is_empty() else -99.0
+			if k > 0 and (h < last - 0.12 or h - last > 0.25):
+				ok = false
+				print("      %s: at %.1f, %.1f the surface goes %.2f -> %.2f" % [run[0], at.x, at.z, last, h])
+			last = h
+		_report("%s climbs steadily to the top" % run[0], ok and absf(last - float(run[3])) < 0.15, "top at %.2f m" % last)
+
+	# 12. Registered, and kept out of the rotation.
+	var net_script: GDScript = load("res://src/net/net.gd")
+	var levels: Dictionary = net_script.get_script_constant_map().get("LEVELS", {})
+	var source := FileAccess.get_file_as_string("res://src/net/net.gd")
+	_report("the game knows the level, and the rotation leaves it out", str(levels.get("delivery", "")) == SCENE and source.contains('id != "delivery"'), str(levels.get("delivery", "")))
+
+	# 13. Navigation, baked exactly as the robots bake it (src/game/bots.gd).
+	level.add_to_group(&"nav_source")
+	var mesh := NavigationMesh.new()
+	mesh.agent_radius = 0.5
+	mesh.agent_height = 2.0
+	mesh.agent_max_climb = 0.25
+	mesh.agent_max_slope = 40.0
+	mesh.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	mesh.geometry_source_geometry_mode = NavigationMesh.SOURCE_GEOMETRY_GROUPS_WITH_CHILDREN
+	mesh.geometry_source_group_name = &"nav_source"
+	var region := NavigationRegion3D.new()
+	region.navigation_mesh = mesh
+	root.add_child(region)
+	region.bake_navigation_mesh(false)
+	var map := root.get_world_3d().navigation_map
+	NavigationServer3D.map_set_active(map, true)
+	for i in 40:
+		await physics_frame
+	NavigationServer3D.map_force_update(map)
+	_report("navigation mesh was baked", mesh.get_polygon_count() > 50, "%d polygons" % mesh.get_polygon_count())
+	for group in 3:
+		for side in 2:
+			var from_all: Array[Transform3D] = level.payload_spawns(side, group)
+			var goals: Array = []
+			if group < 2:
+				goals.append_array(level.payload_spawns(0, group + 1))
+				goals.append_array(level.payload_spawns(1, group + 1))
+			else:
+				goals.append(install)
+			var lost: PackedStringArray = []
+			for goal: Transform3D in goals + [install]:
+				var path := NavigationServer3D.map_get_path(map, from_all[0].origin, goal.origin, true)
+				if path.size() < 2 or path[path.size() - 1].distance_to(goal.origin) > 1.5:
+					lost.append("%s (%.1f m short)" % [goal.origin.snapped(Vector3.ONE * 0.1), path[path.size() - 1].distance_to(goal.origin) if path.size() > 0 else -1.0])
+			_report("a robot can walk from %s's stage %d spawns to %s and to the install bay" % ["violet" if side == 0 else "amber", group,
+				"every stage %d spawn" % (group + 1) if group < 2 else "the shop"], lost.is_empty(), ", ".join(lost))
+	var start: Vector3 = level.payload_spawns(0, 0)[0].origin
+	var lost: PackedStringArray = []
+	for m in marks:
+		var goal := m.global_position
+		var path := NavigationServer3D.map_get_path(map, start, goal, true)
+		if path.size() < 2 or path[path.size() - 1].distance_to(goal) > 1.5:
+			lost.append("%s (%.1f m short)" % [m.name, path[path.size() - 1].distance_to(goal) if path.size() > 0 else -1.0])
+	_report("a robot can walk from the first spawn to all %d markers" % marks.size(), lost.is_empty(), ", ".join(lost))
+	lost = []
+	var things := 0
+	for p: Dictionary in level.props():
+		things += 1
+		var goal: Vector3 = (p["xform"] as Transform3D).origin
+		var path := NavigationServer3D.map_get_path(map, start, goal, true)
+		if path.size() < 2 or Vector2(path[path.size() - 1].x - goal.x, path[path.size() - 1].z - goal.z).length() > 2.4 or absf(path[path.size() - 1].y - goal.y) > 1.5:
+			lost.append("%s (ends %s, wants %s)" % [(p["node"] as Node).name, path[path.size() - 1] if path.size() > 0 else Vector3.ZERO, goal])
+	_report("a robot can get within reach of all %d usable things" % things, lost.is_empty(), ", ".join(lost))
+	for goal: Array in [["the gantry over the roller door", Vector3(-62.5, 4.4, 0)], ["the footbridge", Vector3(0, 4.9, -5)], ["the gallery over the concourse", Vector3(67.5, 3.4, 0)],
+			["the packing bench", Vector3(-93, 0, 0)], ["the tail lift at the warehouse", Vector3(-54.6, 0, 0)], ["the delivery bay", Vector3(36, 0, -2.8)],
+			["the north back lane", Vector3(0, 0, -18.9)], ["the south back lane", Vector3(0, 0, 18.9)], ["the cafe", Vector3(64, 0, -12)],
+			["the service corridor", Vector3(58, 0, 17.9)], ["the far end of the concourse", Vector3(90, 0, 0)]]:
+		var path := NavigationServer3D.map_get_path(map, start, goal[1], true)
+		var reached: bool = path.size() > 1 and path[path.size() - 1].distance_to(goal[1]) < 1.5
+		_report("a robot can walk to %s" % goal[0], reached, "%d points, ends %.1f m away" % [path.size(),
+			path[path.size() - 1].distance_to(goal[1]) if path.size() > 0 else -1.0])
+
+	print("RESULT: %s" % ("ALL PASSED" if _fails == 0 else "%d FAILED" % _fails))
+	quit(1 if _fails > 0 else 0)
+
+
+## What a box put at `pose` touches (not the ground, not anything in `skip`), or "".
+func _box_hit(box: BoxShape3D, pose: Transform3D, skip: Array[RID]) -> String:
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = box
+	q.transform = pose
+	q.collision_mask = 1
+	q.exclude = skip
+	for hit: Dictionary in _space.intersect_shape(q, 8):
+		var body := hit["collider"] as CollisionObject3D
+		var shape := body.shape_owner_get_owner(body.shape_find_owner(hit["shape"])) as Node
+		if shape != null and str(shape.name) == "Ground":
+			continue
+		return str(shape.name) if shape != null else str(body.name)
+	return ""
+
+
+## How far along a line of points the place nearest `p` is.
+func _along(line: PackedVector3Array, p: Vector3) -> float:
+	var best := 1e9
+	var best_s := 0.0
+	var acc := 0.0
+	for i in range(1, line.size()):
+		var a := line[i - 1]
+		var ab := line[i] - a
+		var len := ab.length()
+		if len < 0.001:
+			continue
+		var t := clampf((p - a).dot(ab) / (len * len), 0.0, 1.0)
+		var d := p.distance_to(a + ab * t)
+		if d < best:
+			best = d
+			best_s = acc + t * len
+		acc += len
+	return best_s
+
+
+func _point_along(line: PackedVector3Array, s: float) -> Vector3:
+	var acc := 0.0
+	for i in range(1, line.size()):
+		var len := line[i - 1].distance_to(line[i])
+		if acc + len >= s and len > 0.001:
+			return line[i - 1].lerp(line[i], (s - acc) / len)
+		acc += len
+	return line[line.size() - 1]
+
+
+func _nearest(line: PackedVector3Array, p: Vector3) -> Vector3:
+	return _point_along(line, _along(line, p))
+
+
+func _ray(from: Vector3, to: Vector3) -> Dictionary:
+	return _space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+
+
+func _report(what: String, ok: bool, detail: String) -> void:
+	print("%s  %s  (%s)" % ["PASS" if ok else "FAIL", what, detail])
+	if not ok:
+		_fails += 1

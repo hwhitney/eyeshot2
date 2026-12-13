@@ -508,7 +508,12 @@ func _update_stations(delta: float, playing: bool) -> void:
 			server.props.request_use(1, near_prop, look)
 		else:
 			_use_request.rpc_id(1, near_prop, look)
-	if (swap_offer != &"" or is_instance_valid(aid_offer)) and playing and Input.is_action_just_pressed(&"interact"):
+	if objective_view != null and objective_view.use_prompt() != "" and near_station < 0 and near_prop < 0 and playing and Input.is_action_just_pressed(&"interact"):
+		if server != null:
+			server.objectives.use(1)
+		else:
+			_obj_use_request.rpc_id(1)
+	elif (swap_offer != &"" or is_instance_valid(aid_offer)) and playing and Input.is_action_just_pressed(&"interact"):
 		if server != null:
 			server.request_swap(1)
 		else:
@@ -787,6 +792,13 @@ func _interact_request(station: int) -> void:
 func _exam_key(letter: String) -> void:
 	if server != null:
 		server.exam_key(multiplayer.get_remote_sender_id(), letter)
+
+
+## E on the objective (the pallet jack's handle, the delivered crate).
+@rpc("any_peer", "call_remote", "reliable")
+func _obj_use_request() -> void:
+	if server != null and server.objectives != null:
+		server.objectives.use(multiplayer.get_remote_sender_id())
 
 
 @rpc("any_peer", "call_remote", "reliable")

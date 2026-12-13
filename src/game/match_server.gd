@@ -180,11 +180,11 @@ func _tick_round(now: int) -> void:
 			if not players[id]["exam"].is_empty():
 				_end_exam(id, players[id], 3)
 		var results := {"scores": scores, "awards": _awards()}
-		if bool(Net.settings.get("rotate", false)):
+		if _rotates():
 			results["next_level"] = Net.next_level()
 		game.broadcast(&"_ev_round", [1, RESULTS_MS / 1000.0, results])
 	elif not round_active and now >= _next_round_msec:
-		if bool(Net.settings.get("rotate", false)):
+		if _rotates():
 			_next_round_msec = now + 60000                 # once: this match is over
 			Net.change_level.call_deferred(Net.next_level())   # deferred: we are inside the old match's own tick
 		else:
@@ -1273,6 +1273,11 @@ func _tick_clinic(id: int, s: Dictionary, pos: Vector3, delta: float, now: int) 
 		game.send_to(id, &"_ev_clinic", [s["clinic"], float(s["clinic_s"]) / total])
 
 
+## A mode with a level of its own stays on it.
+func _rotates() -> bool:
+	return bool(Net.settings.get("rotate", false)) and not (objectives != null and objectives.mode == "payload")
+
+
 # ---- the kiosk exam -----------------------------------------------------------
 
 func request_interact(id: int, station: int) -> void:
@@ -1284,6 +1289,8 @@ func request_interact(id: int, station: int) -> void:
 	var st: Dictionary = game.stations[station]
 	if st["kind"] != &"kiosk" or last[id]["pos"].distance_to(st["xform"].origin) > EXAM_RANGE:
 		return
+	if objectives != null and not objectives.may_test(id, station):
+		return          # the kiosk being delivered is still in its crate, or it is not theirs to test
 	var lines := PackedStringArray()
 	for i in EXAM_LINES:
 		# Like a real chart: no letter twice in a line.
@@ -1322,6 +1329,8 @@ func exam_key(id: int, letter: String) -> void:
 			_cure_pink(id, s, &"exam", PINK_IMMUNITY_MS)       # in an outbreak nothing clears it
 		score(id)["exams"] += 1
 		game.broadcast(&"_ev_scores", [scores])
+		if objectives != null:
+			objectives.exam_passed(id, int(e["station"]))
 		_end_exam(id, s, 1)
 		game.send_to(id, &"_ev_vitals", [s["hp"], s["armor"]])
 		return

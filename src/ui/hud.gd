@@ -6,6 +6,7 @@ extends CanvasLayer
 signal resume_pressed
 signal leave_pressed
 
+const Objectives := preload("res://src/game/objectives.gd")
 const Weapons := preload("res://src/weapons/weapons.gd")
 const SCOPE_SHADER := "shader_type canvas_item;
 uniform float up = 1.0;
@@ -53,6 +54,7 @@ const C_BAD := Color("ff5e5e")
 
 var game: Node
 
+var _route_map: RouteMap
 var _overlay: Overlay
 var _scope: ColorRect
 var _health: Label
@@ -197,6 +199,115 @@ class Overlay extends Control:
 		draw_string(font, label_at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, col)
 
 
+## The delivery's route card: the whole road drawn to scale, how far the kiosk has come along it,
+## where you and your side are. Never blurred, like the rest of the HUD.
+class RouteMap extends Control:
+	const SIZE := Vector2(330, 172)
+	const VIOLET := Color("b79bff")
+	const AMBER := Color("ffb347")
+	var data: Dictionary = {}
+
+	func _process(_delta: float) -> void:
+		if visible:
+			queue_redraw()
+
+	func _draw() -> void:
+		if data.is_empty():
+			return
+		var font := get_theme_default_font()
+		var card := StyleBoxFlat.new()
+		card.bg_color = Color(0.05, 0.06, 0.09, 0.84)
+		card.border_color = Color(1, 1, 1, 0.16)
+		card.set_border_width_all(1)
+		card.set_corner_radius_all(10)
+		draw_style_box(card, Rect2(Vector2.ZERO, SIZE))
+		var routes: Array = data["routes"]
+		var stage := int(data["stage"])
+		var full: bool = data["full"]
+		draw_string(font, Vector2(14, 22), "ROUTE", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.55, 0.9, 1.0))
+		draw_string(font, Vector2(14, 22), "%d%%" % int(float(data["prog"]) * 100.0), HORIZONTAL_ALIGNMENT_RIGHT, SIZE.x - 28, 12, Color(1, 1, 1, 0.85))
+		# Fit every leg into the card, to one scale.
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for line: PackedVector3Array in routes:
+			for p: Vector3 in line:
+				lo = lo.min(Vector2(p.x, p.z))
+				hi = hi.max(Vector2(p.x, p.z))
+		var area := Rect2(18, 40, SIZE.x - 36, SIZE.y - 78)
+		var span := (hi - lo).max(Vector2(1, 1))
+		var scale_by := minf(area.size.x / span.x, area.size.y / span.y)
+		var pad := (area.size - span * scale_by) * 0.5
+		var place := func(p: Vector3) -> Vector2:
+			return area.position + pad + (Vector2(p.x, p.z) - lo) * scale_by
+		# Which leg the load is on, and how far it has come.
+		var leg := 0 if not full else (0 if stage <= 1 else (1 if stage <= 3 else 2))
+		var cargo: Vector2 = place.call(data["cargo"])
+		for i in routes.size():
+			var line: PackedVector3Array = routes[i]
+			var pts := PackedVector2Array()
+			for p: Vector3 in line:
+				pts.append(place.call(p))
+			if pts.size() < 2:
+				continue
+			var road := full and i == 1
+			draw_polyline(pts, Color(0, 0, 0, 0.7), 9.0 if road else 6.0, true)
+			var done := i < leg or (stage >= 5 and full)
+			draw_polyline(pts, VIOLET if done else Color(1, 1, 1, 0.28), 5.0 if road else 3.0, true)
+			if road and not done:
+				# a road's centre line
+				var n := maxi(2, int(pts[0].distance_to(pts[pts.size() - 1]) / 9.0))
+				for k in n:
+					var a := Objectives.along(line, Objectives.length_of(line) * (k + 0.25) / n)
+					var b := Objectives.along(line, Objectives.length_of(line) * (k + 0.6) / n)
+					draw_line(place.call(a), place.call(b), Color(0.05, 0.06, 0.09, 0.9), 1.2)
+			if i == leg and stage in [0, 2, 4]:
+				# the stretch of this leg already covered: up to the point nearest the load
+				var covered := PackedVector2Array([pts[0]])
+				var best := 0
+				var best_d := INF
+				for k in pts.size():
+					if pts[k].distance_to(cargo) < best_d:
+						best_d = pts[k].distance_to(cargo)
+						best = k
+				for k in range(1, best + 1):
+					covered.append(pts[k])
+				covered.append(cargo)
+				if covered.size() >= 2:
+					draw_polyline(covered, VIOLET, 5.0 if road else 3.0, true)
+		# The stops.
+		var stops: Array = [[routes[0][0], "PACKING"]]
+		if full:
+			stops.append([routes[1][0], "TRUCK"])
+			stops.append([routes[2][0], "SHOPS"])
+		var last: PackedVector3Array = routes[routes.size() - 1]
+		stops.append([last[last.size() - 1], "INSTALL"])
+		for i in stops.size():
+			var at: Vector2 = place.call(stops[i][0])
+			var reached: bool = not full or i <= int([0, 1, 1, 2, 2, 3, 3, 3][stage])
+			draw_circle(at, 6.0, Color(0, 0, 0, 0.8))
+			draw_circle(at, 4.2, VIOLET if reached else Color(0.7, 0.72, 0.78))
+			var width := font.get_string_size(stops[i][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
+			var label_at := Vector2(clampf(at.x - width * 0.5, 8.0, SIZE.x - width - 8.0), at.y + (18.0 if (i % 2 == 0 and at.y + 20.0 < SIZE.y - 34.0) else -10.0))
+			draw_string(font, label_at, stops[i][1], HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1, 1, 1, 0.7))
+		# Your side, you, and the load on top.
+		for mate: Vector3 in data["mates"]:
+			draw_circle(place.call(mate), 3.0, Color(0, 0, 0, 0.7))
+			draw_circle(place.call(mate), 2.0, VIOLET if int(data["side"]) == 0 else AMBER)
+		var me: Vector2 = place.call(data["me"])
+		var nose := Vector2(-sin(float(data["yaw"])), -cos(float(data["yaw"])))
+		var arrow := PackedVector2Array([me + nose * 8.0, me - nose * 5.0 + nose.orthogonal() * 5.0, me - nose * 2.0, me - nose * 5.0 - nose.orthogonal() * 5.0])
+		draw_colored_polygon(arrow, Color.WHITE)
+		draw_polyline(PackedVector2Array([arrow[0], arrow[1], arrow[2], arrow[3], arrow[0]]), Color(0, 0, 0, 0.85), 1.5, true)
+		var beat := 1.0 + 0.14 * sin(Time.get_ticks_msec() / 200.0)
+		var box_col: Color = AMBER if bool(data["block"]) else VIOLET
+		draw_rect(Rect2(cargo - Vector2(6.5, 6.5) * beat, Vector2(13, 13) * beat), Color(0, 0, 0, 0.85))
+		draw_rect(Rect2(cargo - Vector2(4.5, 4.5) * beat, Vector2(9, 9) * beat), box_col)
+		# What to do, in a line.
+		var word: String = Objectives.STAGE_NAMES[stage] if full else "DELIVER THE KIOSK"
+		var caption: String = ("%d/%d  %s" % [mini(stage + 1, 7), 7, word]) if full else word
+		draw_string(font, Vector2(14, SIZE.y - 13), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, box_col)
+
+
 func _ready() -> void:
 	layer = LAYER
 	var root := Control.new()
@@ -221,6 +332,14 @@ func _ready() -> void:
 	_overlay.set_anchors_preset(Control.PRESET_CENTER)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_overlay)
+
+	_route_map = RouteMap.new()
+	_route_map.position = Vector2(20, 300)
+	_route_map.custom_minimum_size = RouteMap.SIZE
+	_route_map.size = RouteMap.SIZE
+	_route_map.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_route_map.visible = false
+	root.add_child(_route_map)
 
 	# Vision readout, top-left
 	var vision_box := _panel()
@@ -542,6 +661,8 @@ func _process(delta: float) -> void:
 		_prompt.text = "E   BEGIN VISION TEST\npass for full health and armor"
 	elif game.near_prop >= 0:
 		_prompt.text = "E   " + game.prop_prompt()
+	elif game.objective_view != null and game.objective_view.use_prompt() != "":
+		_prompt.text = "E   " + game.objective_view.use_prompt()
 	elif game.swap_offer != &"":
 		var offered := Weapons.get_def(game.swap_offer)
 		_prompt.text = "E   TAKE THE %s\nyour %s stays here" % [offered.display_name, Weapons.get_def(game.loadout[int(offered.slot)]["id"]).display_name]
@@ -574,7 +695,11 @@ func _process(delta: float) -> void:
 	_card_body.text = "\n".join(w.card_lines)
 	_overlay.bloom = game.bloom
 	_overlay.line = game.bolt_line()
+	_route_map.data = game.objective_view.map_data() if game.objective_view != null else {}
+	_route_map.visible = not _route_map.data.is_empty()
 	_overlay.waypoint = game.nearest_aid()
+	if _overlay.waypoint.is_empty() and game.objective_view != null:
+		_overlay.waypoint = game.objective_view.waypoint()
 	_overlay.reload = game.reload_progress() if game.is_reloading() else -1.0
 	if w.is_melee():
 		_ammo.text = ""

@@ -6,6 +6,8 @@ extends Node3D
 
 const Objectives := preload("res://src/game/objectives.gd")
 const Kiosk := preload("res://src/props/kiosk.gd")
+const JackModel := preload("res://art/levels/warehouse/props/pallet_jack.glb")
+const CRATE_PATH := "res://art/levels/delivery/kiosk_crate.glb"
 
 const NEUTRAL := Color("dfe6f2")
 const GOLD := Color("ffc94a")
@@ -21,6 +23,11 @@ var _hill_mats: Array[StandardMaterial3D] = []
 var _cart: Node3D
 var _studs: MultiMeshInstance3D
 var _studs_for := 0
+var _routes: Array = []
+var _m_show := 0.0
+var _got_at := 0.0
+var _stage_seen := -1
+var _install: Node3D
 var _charts: Array[Node3D] = []
 var _chart_mats: Array = []
 var _pair: Node3D
@@ -30,6 +37,7 @@ var _clock := 0.0
 
 func apply(state: Dictionary) -> void:
 	st = state
+	_got_at = Time.get_ticks_msec() / 1000.0
 	var mode := str(st.get("mode", ""))
 	if mode != _mode:
 		_mode = mode
@@ -40,6 +48,10 @@ func apply(state: Dictionary) -> void:
 		_hill = null
 		_cart = null
 		_studs = null
+		_routes = []
+		_install = null
+		_stage_seen = -1
+		_studs_for = 0
 		_charts = []
 		_chart_mats = []
 		_pair = null
@@ -213,30 +225,52 @@ func _make_chart(letter: String) -> Node3D:
 	return root
 
 
+## The crate on its pallet jack. On a delivery level the crate is the level's own model, whose
+## panels fall away when it is unpacked; anywhere else it is a plain kiosk on the jack.
 func _make_cart() -> Node3D:
 	var root := Node3D.new()
 	add_child(root)
-	var deck := BoxMesh.new()
-	deck.size = Vector3(1.25, 0.12, 1.25)
-	_mesh(deck, _metal(Color("3a3a46")), Vector3(0.0, 0.22, 0.0), root)
-	for x: float in [-0.5, 0.5]:
-		for z: float in [-0.5, 0.5]:
-			var wheel := _mesh(_cyl(0.13, 0.09), _metal(Color("17171d")), Vector3(x, 0.13, z), root)
-			wheel.rotation.z = PI / 2.0
-	var kiosk: Node3D = Kiosk.new()
-	kiosk.position.y = 0.28
-	root.add_child(kiosk)
+	var jack := Node3D.new()
+	jack.name = "Jack"
+	root.add_child(jack)
+	var model: Node3D = JackModel.instantiate()
+	model.rotation.y = PI                       # forks under the pallet, handle out in front
+	model.position.z = -1.25
+	jack.add_child(model)
+	var cargo := Node3D.new()
+	cargo.name = "Load"
+	cargo.position.y = 0.16
+	root.add_child(cargo)
+	if ResourceLoader.exists(CRATE_PATH):
+		var crate: Node3D = (load(CRATE_PATH) as PackedScene).instantiate()
+		crate.name = "Crate"
+		cargo.add_child(crate)
+		if game.level.has_method(&"dress"):
+			game.level.dress(crate)
+	else:
+		var kiosk: Node3D = Kiosk.new()
+		cargo.add_child(kiosk)
+	# Solid: something to stand behind, and to be in the way.
+	var body := AnimatableBody3D.new()
+	body.name = "Solid"
+	body.sync_to_physics = false
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.0, 2.4, 1.0)
+	var shape := CollisionShape3D.new()
+	shape.shape = box
+	shape.position = Vector3(0.0, 1.36, 0.0)
+	body.add_child(shape)
+	root.add_child(body)
 	var mats: Array = []
-	_make_ring(Objectives.CART_REACH, Net.TEAM_COLORS[0], root, mats)
+	_make_ring(Objectives.JACK_BLOCK, Net.TEAM_COLORS[0], root, mats)
 	root.set_meta("mats", mats)
-	_pillar(Net.TEAM_COLORS[0], root, 10.0, 0.10).position.y += 2.2
+	var shaft := _pillar(Net.TEAM_COLORS[0], root, 9.0, 0.09)
+	shaft.position.y += 2.6
 	return root
 
 
 ## Cat's-eye studs down the middle of the kiosk's road.
 func _lay_studs(path: PackedVector3Array) -> void:
-	if _studs != null:
-		_studs.queue_free()
 	var spots: Array[Vector3] = []
 	for i in range(1, path.size()):
 		var n := maxi(1, int(path[i - 1].distance_to(path[i]) / 1.4))
@@ -253,7 +287,6 @@ func _lay_studs(path: PackedVector3Array) -> void:
 	_studs.material_override = _glow(Net.TEAM_COLORS[0].lightened(0.3), 1.4)
 	_studs.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_studs)
-	_studs_for = path.size()
 
 
 # ---- every frame ---------------------------------------------------------------
@@ -316,18 +349,105 @@ func _process(delta: float) -> void:
 				shift = minf((d - Objectives.HILL_RADIUS) * Objectives.HILL_BLUR_PER_M, Objectives.HILL_BLUR_MAX_D)
 				why = "%d m from the focal point" % int(d)
 		"payload":
+			var full: bool = st.get("full", false)
+			var stage := int(st["stage"])
 			if _cart == null:
 				_cart = _make_cart()
-			var path: PackedVector3Array = st["path"]
-			if path.size() >= 2 and _studs_for != path.size():
-				_lay_studs(path)
-			var cart: Vector3 = st["cart"]
-			_cart.position = cart if _cart.position.distance_to(cart) > 5.0 else _cart.position.lerp(cart, minf(1.0, delta * 8.0))
-			_cart.rotation.y = lerp_angle(_cart.rotation.y, float(st["yaw"]), minf(1.0, delta * 4.0))
+				_m_show = float(st["m"])
+				if full:
+					_routes = game.level.payload_route()
+					for station: Dictionary in game.stations:
+						if (station["xform"] as Transform3D).origin.distance_to((game.level.payload_install() as Transform3D).origin) < 1.0:
+							_install = station.get("node")
+			if not full:
+				var path: PackedVector3Array = st["path"]
+				if path.size() >= 2 and _studs_for != path.size():
+					_routes = [path]
+					if _studs != null:
+						_studs.queue_free()
+					_lay_studs(path)
+					_studs_for = path.size()
+			if _routes.is_empty():
+				return
+			# Between the server's reports the load keeps rolling at the speed last reported, so it glides.
+			if stage != _stage_seen:
+				_stage_seen = stage
+				_m_show = float(st["m"])
+			var age := minf(Time.get_ticks_msec() / 1000.0 - _got_at, 0.5)
+			var aim_m := float(st["m"]) + float(st["speed"]) * age
+			_m_show = aim_m if absf(aim_m - _m_show) > 3.0 else lerpf(_m_show, aim_m, minf(1.0, delta * 10.0))
+			var jack: Node3D = _cart.get_node("Jack")
+			var cargo: Node3D = _cart.get_node("Load")
+			var line: PackedVector3Array = _routes[0] if not full else _routes[0 if stage <= Objectives.LOAD else (1 if stage <= Objectives.UNLOAD else 2)]
+			if full:
+				# the truck, wherever the journey has it
+				var along := 0.0 if stage < Objectives.DRIVE else (_m_show if stage == Objectives.DRIVE else Objectives.length_of(_routes[1]))
+				var truck: Node3D = game.level.payload_truck()
+				truck.global_position = Objectives.along(_routes[1], along)
+				truck.rotation.y = Objectives.heading(_routes[1], along)
+				var t := float(st["t"]) + age
+				var lift := 0.0
+				if stage == Objectives.LOAD:
+					lift = smoothstep(0.15, 0.75, t / Objectives.LIFT_S)
+				elif stage == Objectives.UNLOAD:
+					lift = 1.0 - smoothstep(0.25, 0.85, t / Objectives.LIFT_S)
+				elif stage == Objectives.DRIVE:
+					lift = 1.0
+				game.level.truck_lift(lift)
+				var on_lift: Vector3 = game.level.truck_lift_point()
+				var on_bed: Vector3 = game.level.truck_bed_point()
+				match stage:
+					Objectives.HAUL_1, Objectives.HAUL_2:
+						_cart.global_position = Objectives.along(line, _m_show)
+						_cart.rotation.y = lerp_angle(_cart.rotation.y, Objectives.heading(line, _m_show), minf(1.0, delta * 5.0))
+					Objectives.LOAD:
+						# up on the lift, then rolled into the body
+						_cart.global_position = on_lift.lerp(on_bed, smoothstep(0.78, 1.0, t / Objectives.LIFT_S))
+						_cart.rotation.y = truck.rotation.y
+					Objectives.DRIVE:
+						_cart.global_position = on_bed
+						_cart.rotation.y = truck.rotation.y
+					Objectives.UNLOAD:
+						_cart.global_position = on_bed.lerp(on_lift, smoothstep(0.0, 0.22, t / Objectives.LIFT_S))
+						_cart.rotation.y = truck.rotation.y + PI
+					_:
+						var home: Transform3D = game.level.payload_install()
+						_cart.global_position = home.origin
+						_cart.rotation.y = home.basis.get_euler().y
+				jack.visible = stage <= Objectives.HAUL_2
+				cargo.position.y = 0.16 if jack.visible else 0.0
+				# unpacking: the lid goes, then the four sides fall away, and the kiosk stands there
+				var open := float(st["unpack"]) if stage == Objectives.UNPACK else (1.0 if stage > Objectives.UNPACK else 0.0)
+				var crate: Node3D = cargo.get_node_or_null("Crate")
+				if crate != null:
+					var parts := ["Lid", "PanelN", "PanelE", "PanelS", "PanelW"]
+					var falls := [Vector3(-2.2, 0, 0), Vector3(-1.5, 0, 0), Vector3(0, 0, -1.5), Vector3(1.5, 0, 0), Vector3(0, 0, 1.5)]
+					for i in parts.size():
+						var part: Node3D = crate.find_child(parts[i], true, false)
+						if part == null:
+							continue
+						if not part.has_meta("rest"):
+							part.set_meta("rest", part.rotation)
+						part.rotation = (part.get_meta("rest") as Vector3) + falls[i] * smoothstep(float(i) / 5.0, float(i + 1) / 5.0, open)
+					var pallet: Node3D = crate.find_child("Pallet", true, false)
+					if pallet != null:
+						pallet.visible = stage < Objectives.TEST
+				if is_instance_valid(_install):
+					_install.visible = open > 0.3
+				(_cart.get_node("Solid").get_child(0) as CollisionShape3D).disabled = stage >= Objectives.TEST
+			else:
+				_cart.global_position = Objectives.along(line, _m_show)
+				_cart.rotation.y = lerp_angle(_cart.rotation.y, Objectives.heading(line, _m_show), minf(1.0, delta * 5.0))
 			var blocked := int(st["block"]) > 0
-			_tint(_cart.get_meta("mats"), Net.TEAM_COLORS[1] if blocked else (Net.TEAM_COLORS[0] if int(st["push"]) > 0 else NEUTRAL))
-			if side == 0 and Vector2(at.x - cart.x, at.z - cart.z).length() < Objectives.CART_REACH:
+			var hauled := int(st["hauler"]) != 0 or float(st["speed"]) > 0.05
+			_tint(_cart.get_meta("mats"), Net.TEAM_COLORS[1] if blocked else (Net.TEAM_COLORS[0] if hauled else NEUTRAL))
+			# Whoever has the handle walks slowly; and violet sees perfectly beside the load.
+			var cart: Vector3 = _cart.global_position
+			if int(st["hauler"]) == me and game.local_player != null and stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
+				game.local_player.speed_scale = minf(game.local_player.speed_scale, 0.42)
+			if side == 0 and Vector2(at.x - cart.x, at.z - cart.z).length() < 6.0:
 				clear = true
+			game.round_left = float(st.get("left", game.round_left))
 		"stations":
 			var spots: Array = st["charts"]
 			var owners: Array = st["owners"]
@@ -390,8 +510,21 @@ func hud_text() -> String:
 			var who := "nobody there" if owner < 0 else ("CONTESTED" if owner == 2 else names[owner] + " in focus")
 			return "%s\n%s  ·  moves in %d s" % [board, who, int(st["moves_in"])]
 		"payload":
-			var state := "blocked" if int(st["block"]) > 0 else ("rolling" if int(st["push"]) > 0 else "standing")
-			return "KIOSK %d%%  ·  %s\n%s" % [int(float(st["prog"]) * 100.0), state, "walk with it" if side == 0 else "stand in its way"]
+			var stage := int(st["stage"])
+			var word: String = Objectives.STAGE_NAMES[stage] if st.get("full", false) else "DELIVER THE KIOSK"
+			var doing := ""
+			if int(st["block"]) > 0:
+				doing = "BLOCKED: amber is on it"
+			elif stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
+				var who := int(st["hauler"])
+				doing = "nobody has the pallet jack" if who == 0 else ("YOU are pulling it" if who == me else "%s is pulling it" % (str(Net.players[who]["name"]) if Net.players.has(who) else "someone"))
+			elif stage == Objectives.DRIVE:
+				doing = "rolling" if float(st["speed"]) > 0.05 else "waiting for violet to walk with it"
+			elif stage == Objectives.UNPACK:
+				doing = "%d%% unpacked" % int(float(st["unpack"]) * 100.0)
+			elif stage == Objectives.TEST:
+				doing = "pass the vision test on it" if side == 0 else "keep them off the kiosk"
+			return "KIOSK RUN  %d%%  ·  %s\n%s" % [int(float(st["prog"]) * 100.0), word, doing]
 		"stations":
 			var owners: Array = st["owners"]
 			var marks := ""
@@ -410,3 +543,49 @@ func hud_text() -> String:
 			var has := "nobody has the glasses" if holder == 0 else ("YOU HAVE THE GLASSES" if holder == me else "%s has the glasses" % Net.players[holder]["name"] if Net.players.has(holder) else "")
 			return "%s\nyou %d s of %d%s" % [has, mine, int(Objectives.SPECS_TO_WIN), lead]
 	return ""
+
+
+## What E would do at the objective right now, or "" (the pallet jack's handle, the crate to unpack).
+func use_prompt() -> String:
+	if _mode != "payload" or st.is_empty() or _cart == null or game.local_player == null or not game.alive:
+		return ""
+	var me: int = multiplayer.get_unique_id()
+	if Net.team_of(me) != 0:
+		return ""
+	var stage := int(st["stage"])
+	var near: float = game.local_player.global_position.distance_to(_cart.global_position)
+	if stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
+		if int(st["hauler"]) == me:
+			return "LET GO OF THE PALLET JACK"
+		if int(st["hauler"]) == 0 and near < Objectives.JACK_GRAB:
+			return "TAKE THE PALLET JACK   (walk the marked route and it follows)"
+	elif stage == Objectives.UNPACK:
+		if int(st["hauler"]) == me:
+			return "STOP UNPACKING"
+		if int(st["hauler"]) == 0 and near < Objectives.UNPACK_REACH:
+			return "UNPACK THE KIOSK   (stay beside it)"
+	return ""
+
+
+## Where the load is, for the marker at the edge of the screen: [position, label, colour], or [].
+func waypoint() -> Array:
+	if _mode != "payload" or _cart == null or game.local_player == null:
+		return []
+	if game.local_player.global_position.distance_to(_cart.global_position) < 9.0:
+		return []
+	return [_cart.global_position, "KIOSK", Net.TEAM_COLORS[0].lightened(0.35)]
+
+
+## Everything the route map draws, or {} when there is no route.
+func map_data() -> Dictionary:
+	if _mode != "payload" or _routes.is_empty() or _cart == null or st.is_empty() or game.local_player == null:
+		return {}
+	var me: int = multiplayer.get_unique_id()
+	var mates: Array[Vector3] = []
+	for id: int in game._remotes:
+		var bot: Node3D = game._remotes[id]
+		if Net.team_of(id) == Net.team_of(me) and is_instance_valid(bot) and bot.visible:
+			mates.append(bot.global_position)
+	return {"routes": _routes, "full": st.get("full", false), "stage": int(st["stage"]), "cargo": _cart.global_position,
+		"prog": float(st["prog"]), "me": game.local_player.global_position, "yaw": game.local_player.rotation.y,
+		"mates": mates, "block": int(st["block"]) > 0, "side": Net.team_of(me)}

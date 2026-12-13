@@ -29,8 +29,6 @@ const HILL_MOVE_MS := 45000
 const HILL_TO_WIN := 120.0       ## seconds held
 const HILL_BLUR_PER_M := 1.0 / 9.0   ## dioptres of blur per metre outside the hill
 const HILL_BLUR_MAX_D := 2.5
-const CART_REACH := 5.0
-const CART_SPEED := 1.5          ## metres a second with one robot pushing
 const STATION_POINT_S := 3.0     ## one point per chart held this long
 const STATION_RADIUS := 4.0
 const STATION_TAKE_S := 5.0      ## standing alone by a chart this long takes it
@@ -53,9 +51,6 @@ var _hills: Array[Vector3] = []
 var _hill_i := 0
 var _hill_until := 0
 var _flags: Array = []                   # per side: {home, pos, state (0 home, 1 carried, 2 dropped), carrier, dropped_at}
-var _path := PackedVector3Array()
-var _path_len := 0.0
-var _cart_m := 0.0
 var _owners: Array = []
 var _taking: Array = []                  # per chart: [side taking it, how far along 0..1]
 var _held: Dictionary = {}               # specs: id -> seconds worn
@@ -71,6 +66,8 @@ func setup(p_server: RefCounted, p_game: Node3D) -> void:
 	game = p_game
 	mode = str(Net.settings.get("mode", "solo"))
 	_find_places()
+	if mode == "payload":
+		_setup_payload()
 	reset()
 
 
@@ -127,13 +124,12 @@ func reset() -> void:
 		_flags.append({"home": _bases[side], "pos": _bases[side], "state": 0, "carrier": 0, "dropped_at": 0})
 	_hill_i = 0
 	_hill_until = Time.get_ticks_msec() + HILL_MOVE_MS
-	_cart_m = 0.0
+	_reset_payload()
 	_owners = []
 	_taking = []
 	for i in _hills.size():
 		_owners.append(-1)
 		_taking.append([-1, 0.0])
-	_path = PackedVector3Array()
 	_next_send = 0
 
 
@@ -141,8 +137,13 @@ func reset() -> void:
 func spawn_for(id: int) -> Variant:
 	if not mode in ["ctf", "payload"] or Net.team_of(id) < 0:
 		return null
-	var home: Vector3 = _bases[Net.team_of(id)]
-	if mode == "payload" and Net.team_of(id) == 0:
+	var side := Net.team_of(id)
+	if mode == "payload" and _full:
+		var group := 0 if stage <= LOAD else (1 if stage <= UNLOAD else 2)
+		var pool: Array[Transform3D] = game.level.payload_spawns(side, group)
+		return pool[randi() % pool.size()] if not pool.is_empty() else null
+	var home: Vector3 = _bases[side]
+	if mode == "payload" and side == 0:
 		home = cart_pos().lerp(_bases[0], 0.5)       # violet comes back between its end and the kiosk
 	var best: Variant = null
 	var best_d := 1e9
@@ -160,6 +161,14 @@ func _alive(id: int) -> bool:
 
 func _pos(id: int) -> Vector3:
 	return server.last[id]["pos"]
+
+
+func _count_near(at: Vector3, reach: float, side: int) -> int:
+	var n := 0
+	for id: int in Net.players:
+		if Net.team_of(id) == side and _alive(id) and _near(_pos(id), at, reach):
+			n += 1
+	return n
 
 
 func _near(a: Vector3, b: Vector3, reach: float) -> bool:
@@ -196,12 +205,18 @@ func _send() -> void:
 			st["owner"] = _hill_owner()
 			st["moves_in"] = maxi(0, (_hill_until - Time.get_ticks_msec()) / 1000)
 		"payload":
+			st["stage"] = stage
+			st["m"] = _m
+			st["speed"] = _speed
+			st["t"] = _stage_t
+			st["hauler"] = _hauler
+			st["unpack"] = _unpack
 			st["cart"] = cart_pos()
-			st["yaw"] = _cart_yaw()
-			st["prog"] = _cart_m / maxf(_path_len, 0.01)
-			st["path"] = _path
-			st["push"] = _count_near(cart_pos(), CART_REACH, 0)
-			st["block"] = _count_near(cart_pos(), CART_REACH, 1)
+			st["prog"] = progress()
+			st["full"] = _full
+			st["path"] = PackedVector3Array() if _full or _routes.is_empty() else _routes[0]
+			st["block"] = _count_near(cart_pos(), JACK_BLOCK, 1)
+			st["left"] = maxf(0.0, (server.round_ends_msec - Time.get_ticks_msec()) / 1000.0)
 		"stations":
 			st["owners"] = _owners
 			st["taking"] = _taking
@@ -291,79 +306,310 @@ func _tick_hill(now: int, delta: float) -> void:
 
 
 # ---- KIOSK RUN -----------------------------------------------------------------
+# A new kiosk, packed upright in a crate on a pallet jack, is delivered in stages (see STAGES).
+# On a level made for it (payload_route() and friends, see levels/delivery) the whole journey is
+# played; on any other level it is one haul along the walking route between the two ends.
 
-func _count_near(at: Vector3, reach: float, side: int) -> int:
-	var n := 0
-	for id: int in Net.players:
-		if Net.team_of(id) == side and _alive(id) and _near(_pos(id), at, reach):
-			n += 1
-	return n
+enum { HAUL_1, LOAD, DRIVE, UNLOAD, HAUL_2, UNPACK, TEST, DONE }
+const STAGE_NAMES: Array[String] = ["TO THE TRUCK", "LOADING", "ON THE ROAD", "UNLOADING", "TO THE SHOP", "UNPACK IT", "TEST IT", "INSTALLED"]
+const JACK_SPEED := 2.7          ## metres a second, pulled by one robot
+const JACK_TRAIL := 1.4          ## the jack follows this far behind whoever has the handle
+const JACK_GRAB := 2.4           ## how near the handle to take it
+const JACK_LOSE := 3.8           ## wander this far and the handle is let go
+const JACK_BLOCK := 4.0          ## an amber robot this near and the brake is on
+const TRUCK_SPEED := 3.4
+const TRUCK_ESCORT := 9.0        ## violet must be this near the truck for it to roll
+const TRUCK_BLOCK := 7.0
+const LIFT_S := 7.0              ## the tail lift going up, or coming down
+const UNPACK_S := 9.0
+const UNPACK_REACH := 2.8
+const STAGE_BONUS_S := 60.0      ## time put back on the clock each time a stage is finished
+
+var stage := HAUL_1
+var _routes: Array = []                  # [haul 1, drive, haul 2]
+var _lens: Array[float] = [0.0, 0.0, 0.0]
+var _m := 0.0                            # metres along the route being travelled
+var _speed := 0.0
+var _hauler := 0                         # who has the handle (also: who is unpacking)
+var _stage_t := 0.0
+var _unpack := 0.0
+var _full := false                       # a delivery level, with a truck and a shop
 
 
-## The road the kiosk takes: the walking route from violet's end to amber's.
-func set_path(points: PackedVector3Array) -> void:
-	# The map floats a little above the floor, and is full of points a hand's width apart: drop it
-	# to the floor and keep one every metre or so.
-	_path = PackedVector3Array()
-	var lift: float = points[0].y - _bases[0].y if points.size() > 0 else 0.0
-	for i in points.size():
-		var p := points[i] - Vector3(0.0, lift, 0.0)
-		if i == 0 or i == points.size() - 1 or p.distance_to(_path[_path.size() - 1]) > 1.0:
-			_path.append(p)
-	_path_len = 0.0
-	for i in range(1, _path.size()):
-		_path_len += _path[i - 1].distance_to(_path[i])
+func _length(line: PackedVector3Array) -> float:
+	return length_of(line)
+
+
+func _along(line: PackedVector3Array, metres: float) -> Vector3:
+	return along(line, metres)
+
+
+func _heading(line: PackedVector3Array, metres: float) -> float:
+	return heading(line, metres)
+
+
+## How far along `line`, searching only a little ahead of and behind `from`, the point nearest `at` is.
+func _project(line: PackedVector3Array, at: Vector3, from: float) -> float:
+	var best := from
+	var best_d := 1e9
+	var m := maxf(from - 1.0, 0.0)
+	while m <= from + 7.0:
+		var p := _along(line, m)
+		var d := Vector2(p.x - at.x, p.z - at.z).length()
+		if d < best_d:
+			best_d = d
+			best = m
+		m += 0.2
+	return best
+
+
+static func length_of(line: PackedVector3Array) -> float:
+	var total := 0.0
+	for i in range(1, line.size()):
+		total += line[i - 1].distance_to(line[i])
+	return total
+
+
+static func along(line: PackedVector3Array, metres: float) -> Vector3:
+	if line.size() < 2:
+		return line[0] if line.size() == 1 else Vector3.ZERO
+	var left := metres
+	for i in range(1, line.size()):
+		var seg := line[i - 1].distance_to(line[i])
+		if left <= seg or i == line.size() - 1:
+			return line[i - 1].lerp(line[i], clampf(left / maxf(seg, 0.001), 0.0, 1.0))
+		left -= seg
+	return line[line.size() - 1]
+
+
+static func heading(line: PackedVector3Array, metres: float) -> float:
+	var a := along(line, maxf(metres - 0.4, 0.0))
+	var b := along(line, metres + 0.4)
+	return atan2(-(b.x - a.x), -(b.z - a.z)) if a.distance_to(b) > 0.01 else 0.0
+
+
+func _setup_payload() -> void:
+	_full = game.level.has_method(&"payload_route")
+	_routes = []
+	if _full:
+		_routes = game.level.payload_route()
+		for i in 3:
+			_lens[i] = _length(_routes[i])
+
+
+func _reset_payload() -> void:
+	stage = HAUL_1
+	_m = 0.0
+	_speed = 0.0
+	_hauler = 0
+	_stage_t = 0.0
+	_unpack = 0.0
+	if not _full:
+		_routes = []
+	_place_truck()
+
+
+func _route() -> PackedVector3Array:
+	if _routes.is_empty():
+		return PackedVector3Array()
+	return _routes[0 if stage <= LOAD else (1 if stage <= UNLOAD else 2)] if _full else _routes[0]
+
+
+## Where the crate is on the floor plan (on the truck, wherever the truck is).
+func cart_pos() -> Vector3:
+	if _routes.is_empty():
+		return _bases[0]
+	if not _full:
+		return _along(_routes[0], _m)
+	match stage:
+		HAUL_1: return _along(_routes[0], _m)
+		LOAD: return _routes[0][_routes[0].size() - 1]
+		DRIVE: return _along(_routes[1], _m)
+		UNLOAD: return _routes[2][0]
+		HAUL_2: return _along(_routes[2], _m)
+	return _routes[2][_routes[2].size() - 1]
 
 
 func needs_path() -> bool:
-	return mode == "payload" and _path.size() < 2
+	return mode == "payload" and not _full and _routes.is_empty()
 
 
 func ends() -> Array[Vector3]:
 	return _bases
 
 
-func cart_pos() -> Vector3:
-	if _path.size() < 2:
-		return _bases[0]
-	var left := _cart_m
-	for i in range(1, _path.size()):
-		var seg := _path[i - 1].distance_to(_path[i])
-		if left <= seg or i == _path.size() - 1:
-			return _path[i - 1].lerp(_path[i], clampf(left / maxf(seg, 0.001), 0.0, 1.0))
-		left -= seg
-	return _path[_path.size() - 1]
+## The road for a level with no delivery route of its own: the walking route between the two ends.
+func set_path(points: PackedVector3Array) -> void:
+	var line := PackedVector3Array()
+	var lift: float = points[0].y - _bases[0].y if points.size() > 0 else 0.0
+	for i in points.size():
+		var p := points[i] - Vector3(0.0, lift, 0.0)
+		if i == 0 or i == points.size() - 1 or p.distance_to(line[line.size() - 1]) > 1.0:
+			line.append(p)
+	if line.size() < 2 or _length(line) < 4.0:
+		return                      # no walking route yet (the floor map is still being made): ask again
+	_routes = [line]
+	_lens[0] = _length(line)
 
 
-func _cart_yaw() -> float:
-	if _path.size() < 2:
+## How much of the whole job is done, 0..1.
+func progress() -> float:
+	if _routes.is_empty():
 		return 0.0
-	var a := cart_pos()
-	var save := _cart_m
-	_cart_m = minf(_cart_m + 0.6, _path_len)
-	var b := cart_pos()
-	_cart_m = save
-	if a.distance_to(b) < 0.01:
-		_cart_m = maxf(_cart_m - 0.6, 0.0)
-		b = a
-		a = cart_pos()
-		_cart_m = save
-	return atan2(-(b.x - a.x), -(b.z - a.z))
+	if not _full:
+		return _m / maxf(_lens[0], 0.01)
+	var road := _lens[0] + _lens[1] + _lens[2]
+	var done := 0.0
+	match stage:
+		HAUL_1: done = _m
+		LOAD: done = _lens[0]
+		DRIVE: done = _lens[0] + _m
+		UNLOAD: done = _lens[0] + _lens[1]
+		HAUL_2: done = _lens[0] + _lens[1] + _m
+		_: done = road
+	var last := 0.0 if stage < UNPACK else (0.5 * _unpack if stage == UNPACK else (0.5 if stage == TEST else 1.0))
+	return 0.9 * done / maxf(road, 0.01) + 0.1 * last
+
+
+## The truck stands at the start of the road until it drives, and at the end of it afterwards.
+func _place_truck() -> void:
+	if not _full:
+		return
+	var along := 0.0 if stage < DRIVE else (_m if stage == DRIVE else _lens[1])
+	var truck: Node3D = game.level.payload_truck()
+	truck.global_position = _along(_routes[1], along)
+	truck.rotation.y = _heading(_routes[1], along)
+	game.level.truck_lift(lift_amount())
+
+
+## 0 with the tail lift on the ground, 1 with it level with the deck.
+func lift_amount() -> float:
+	match stage:
+		HAUL_1, HAUL_2, UNPACK, TEST, DONE: return 0.0
+		LOAD: return smoothstep(0.15, 0.75, _stage_t / LIFT_S)
+		UNLOAD: return 1.0 - smoothstep(0.25, 0.85, _stage_t / LIFT_S)
+	return 1.0
+
+
+func _advance(to: int) -> void:
+	stage = to
+	_m = 0.0
+	_speed = 0.0
+	_stage_t = 0.0
+	_hauler = 0
+	_next_send = 0
+	if to in [DRIVE, HAUL_2, UNPACK]:
+		server.round_ends_msec += int(STAGE_BONUS_S * 1000.0)
+	match to:
+		LOAD: _note("THE CRATE IS AT THE TRUCK")
+		DRIVE: _note("LOADED: WALK THE TRUCK TO SITE  +%d s" % int(STAGE_BONUS_S), 0)
+		UNLOAD: _note("THE TRUCK IS AT THE SHOPS")
+		HAUL_2: _note("UNLOADED: PULL IT TO THE SHOP  +%d s" % int(STAGE_BONUS_S), 0)
+		UNPACK: _note("DELIVERED: UNPACK THE KIOSK  +%d s" % int(STAGE_BONUS_S), 0)
+		TEST: _note("UNPACKED: A VIOLET ROBOT MUST PASS ITS VISION TEST", 0)
+		DONE:
+			_note("THE KIOSK IS INSTALLED")
+			over = true
+
+
+## E at the handle: take it, or let it go. At the delivered crate: start, or stop, unpacking.
+func use(id: int) -> void:
+	if mode != "payload" or Net.team_of(id) != 0 or not _alive(id) or not stage in [HAUL_1, HAUL_2, UNPACK]:
+		return
+	if _hauler == id:
+		_hauler = 0
+	elif _hauler == 0 and _near(_pos(id), cart_pos(), JACK_GRAB if stage != UNPACK else UNPACK_REACH):
+		_hauler = id
+	_next_send = 0
 
 
 func _tick_payload(delta: float) -> void:
-	if _path.size() < 2:
+	if _routes.is_empty():
 		return
 	var at := cart_pos()
-	var push := _count_near(at, CART_REACH, 0)
-	var block := _count_near(at, CART_REACH, 1)
-	if push > 0 and block == 0:
-		_cart_m = minf(_path_len, _cart_m + CART_SPEED * minf(1.0 + 0.25 * (push - 1), 1.5) * delta)
-	score[0] = 100.0 * _cart_m / maxf(_path_len, 0.01)
+	_speed = 0.0
+	if _hauler != 0 and (not Net.players.has(_hauler) or not _alive(_hauler) or not _near(_pos(_hauler), at, JACK_LOSE)):
+		_hauler = 0
+	match stage:
+		HAUL_1, HAUL_2:
+			var line := _route()
+			var total := _length(line)
+			if _hauler == 0:
+				# A robot at the handle takes it without being asked.
+				for id: int in Net.players:
+					if id < 0 and Net.team_of(id) == 0 and _alive(id) and _near(_pos(id), at, JACK_GRAB):
+						_hauler = id
+						break
+			if _hauler != 0 and _count_near(at, JACK_BLOCK, 1) == 0:
+				var want := minf(_project(line, _pos(_hauler), _m) - JACK_TRAIL, total)
+				var help := minf(1.0 + 0.15 * (_count_near(at, 4.5, 0) - 1), 1.3)
+				var step := clampf(want - _m, 0.0, JACK_SPEED * help * delta)
+				# The last stretch rolls home by itself, or the puller would have to walk through the wall.
+				if total - _m < JACK_TRAIL + 0.6:
+					step = minf(JACK_SPEED * delta, total - _m)
+				_m += step
+				_speed = step / maxf(delta, 0.0001)
+			if _m >= total - 0.03:
+				if not _full:
+					_advance(DONE)
+				else:
+					_advance(LOAD if stage == HAUL_1 else UNPACK)
+		LOAD, UNLOAD:
+			_stage_t += delta
+			if _stage_t >= LIFT_S:
+				_advance(DRIVE if stage == LOAD else HAUL_2)
+		DRIVE:
+			var mid := at + Vector3.FORWARD.rotated(Vector3.UP, _heading(_routes[1], _m)) * 4.0
+			if _count_near(mid, TRUCK_ESCORT, 0) > 0 and _count_near(mid, TRUCK_BLOCK, 1) == 0:
+				var step := minf(TRUCK_SPEED * delta, _lens[1] - _m)
+				_m += step
+				_speed = step / maxf(delta, 0.0001)
+			if _m >= _lens[1] - 0.03:
+				_advance(UNLOAD)
+		UNPACK:
+			if _hauler == 0:
+				for id: int in Net.players:
+					if id < 0 and Net.team_of(id) == 0 and _alive(id) and _near(_pos(id), at, UNPACK_REACH):
+						_hauler = id
+						break
+			if _hauler != 0 and _count_near(at, JACK_BLOCK, 1) == 0:
+				_unpack = minf(1.0, _unpack + delta / UNPACK_S)
+				if _unpack >= 1.0:
+					_advance(TEST)
+		TEST:
+			# A robot cannot read the chart: with only robots on violet, one standing by it unopposed for a while passes.
+			var humans := 0
+			for id: int in Net.players:
+				if id > 0 and Net.team_of(id) == 0:
+					humans += 1
+			if humans == 0 and _count_near(at, UNPACK_REACH, 0) > 0 and _count_near(at, JACK_BLOCK, 1) == 0:
+				_stage_t += delta
+				if _stage_t >= 8.0:
+					_advance(DONE)
+	if _full:
+		_place_truck()
+	score[0] = 100.0 * progress()
 	score[1] = 100.0 - score[0]
-	if _cart_m >= _path_len - 0.05:
-		_note("THE KIOSK IS DELIVERED")
-		over = true
+
+
+## The install kiosk's vision test: only once it is unpacked, and only for the side that brought it.
+func is_install(station: int) -> bool:
+	if mode != "payload" or not _full or station < 0 or station >= game.stations.size():
+		return false
+	var at: Vector3 = (game.stations[station]["xform"] as Transform3D).origin
+	return at.distance_to((game.level.payload_install() as Transform3D).origin) < 1.0
+
+
+func may_test(id: int, station: int) -> bool:
+	if not is_install(station):
+		return true
+	return stage == TEST and Net.team_of(id) == 0
+
+
+func exam_passed(id: int, station: int) -> void:
+	if is_install(station) and stage == TEST and Net.team_of(id) == 0:
+		_note("%s PASSED THE FIRST TEST" % str(Net.players[id]["name"]).to_upper())
+		_advance(DONE)
 
 
 # ---- CHART WAR -----------------------------------------------------------------
@@ -463,9 +709,15 @@ func bot_goal(id: int, at: Vector3) -> Vector3:
 			return _hills[_hill_i] + jitter if not _near(at, _hills[_hill_i], HILL_RADIUS * 0.6) else Vector3.INF
 		"payload":
 			var cart := cart_pos()
-			if side == 0:
-				return cart + jitter * 0.8 if not _near(at, cart, CART_REACH * 0.6) else Vector3.INF
-			return cart + jitter if not _near(at, cart, CART_REACH * 0.8) else Vector3.INF
+			if side == 1:
+				return cart + jitter if not _near(at, cart, JACK_BLOCK * 0.7) else Vector3.INF
+			if id == _hauler and stage in [HAUL_1, HAUL_2]:
+				return _along(_route(), _m + 4.0)                 # pull it on down the road
+			if id == _hauler:
+				return Vector3.INF
+			if stage == DRIVE:
+				return cart + Vector3.FORWARD.rotated(Vector3.UP, _heading(_routes[1], _m)) * 4.0 + jitter * 1.5
+			return cart + jitter * 0.6 if not _near(at, cart, 2.0) else Vector3.INF
 		"stations":
 			var best := Vector3.INF
 			for i in _hills.size():
@@ -494,8 +746,8 @@ func summary() -> Array:
 			return ["ONE GOOD PAIR", "NOBODY", "the glasses went unworn"]
 		return ["BEST DRESSED", str(Net.players[best]["name"]), "%d s in the glasses" % int(_held[best])]
 	if mode == "payload":
-		var done := _cart_m >= _path_len - 0.05 and _path_len > 0.0
-		return ["KIOSK DELIVERED" if done else "KIOSK STOPPED", Net.TEAM_NAMES[0 if done else 1], "%d%% of the way" % int(score[0])]
+		var done := stage == DONE
+		return ["KIOSK INSTALLED" if done else "KIOSK STOPPED", Net.TEAM_NAMES[0 if done else 1], "%d%% of the job, %s" % [int(score[0]), "done" if done else "stopped at: " + STAGE_NAMES[stage].to_lower()]]
 	if is_equal_approx(score[0], score[1]):
 		return ["DRAW", "BOTH", "%d all" % int(score[0])]
 	var lead := 0 if score[0] > score[1] else 1

@@ -50,14 +50,12 @@ var _tip: Label
 var _clock := 0.0
 const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD", "factory": "THE ASSEMBLY LINE", "docks": "THE DOCKS", "railyard": "THE RAIL YARD"}
 const ROUNDS := [300, 600, 900]
-const MODE_IDS: Array[String] = ["solo", "teams", "outbreak", "ctf", "hill", "payload", "stations", "specs"]
+## The modes the menu offers. Lens Heist, Focal Point, Chart War and One Good Pair still run
+## (--mode=ctf|hill|stations|specs) but are put away until each has a level made for it.
+const MENU_MODES: Array[String] = ["solo", "teams", "outbreak", "payload"]
 const MODE_BLURBS: Array[String] = ["", "Violet against amber. No friendly fire.",
 	"Pink eye spreads by knock-out, or four seconds at arm's length. The pink-eyed carry only a penlight.",
-	"Carry their master lens home to yours. While your own lens is away, your whole side is short-sighted. First to 3.",
-	"One spot in the level is in focus and it moves. Stand in it alone to score. The farther from it, the blurrier you see.",
-	"Violet walks an Eyebot kiosk across the level and sees perfectly beside it. Amber stands in its way until time is up.",
-	"Three eye charts. Stand by one alone to take it. Charts score, and sharpen your side: none held is -2.00 D, all three is perfect sight.",
-	"Everyone is -5.00 D and there is one pair of glasses. Wear them to score. Knock out the wearer to make them drop."]
+	"Violet delivers a new kiosk: pallet jack to the truck, walk the truck to the shops, pallet jack to the optician, unpack it, pass its vision test. Amber stops them. Played on THE DELIVERY."]
 
 const TIPS: Array[String] = [
 	"You spawn with your own prescription. Find glasses or contacts that match it.",
@@ -101,7 +99,9 @@ func _on_host_pressed() -> void:
 	Net.settings["bots"] = 3 if str(Net.settings.get("playtest_dir", "")) != "" else int(_bots.value)
 	Net.settings["level"] = _level.get_item_metadata(_level.selected)
 	Net.settings["round_seconds"] = ROUNDS[_round.selected]
-	Net.settings["mode"] = MODE_IDS[clampi(_mode.selected, 0, MODE_IDS.size() - 1)]
+	Net.settings["mode"] = MENU_MODES[clampi(_mode.selected, 0, MENU_MODES.size() - 1)]
+	if Net.settings["mode"] == "payload" and Net.LEVELS.has("delivery"):
+		Net.settings["level"] = "delivery"          # the kiosk run has its own level
 	Net.settings["twist"] = Net.TWISTS.keys()[_twist.selected]
 	Net.settings["rotate"] = _rotate.selected == 1
 	Net.settings["bot_tier"] = ["easy", "medium", "hard"][_tier.selected]
@@ -384,11 +384,7 @@ func _page_play() -> Control:
 	_mode.add_item("SOLO")
 	_mode.add_item("TEAMS")
 	_mode.add_item("OUTBREAK")
-	_mode.add_item("LENS HEIST (flag)")
-	_mode.add_item("FOCAL POINT (hill)")
-	_mode.add_item("KIOSK RUN (payload)")
-	_mode.add_item("CHART WAR (points)")
-	_mode.add_item("ONE GOOD PAIR")
+	_mode.add_item("KIOSK RUN")
 	_style_field(_mode)
 	sides.add_child(_mode)
 	row.add_child(sides)

@@ -131,6 +131,7 @@ func _init() -> void:
 			["stations", "CHART WAR: a chart is scored on"], ["specs", "ONE GOOD PAIR: a robot wears the glasses"]]:
 		fails += _case(obj_mode[1], exe, base + ["--solo", "--port=%d" % obj_port, "--mode=%s" % obj_mode[0], "--bots=6", "--bot-tier=medium", "--level=warehouse", "--probe=objective"])
 		obj_port += 1
+	fails += _case("THE DELIVERY: robots take the kiosk from packing bench to optician", exe, base + ["--solo", "--port=%d" % (PORT + 46), "--mode=payload", "--bots=5", "--bot-tier=medium", "--level=delivery", "--probe=delivery", "--walkover", "--probe-seconds=300"])
 	# The Nystagmatic's bank shot: aimed at the floor half way to a robot standing 8 m off, the round skips up into it.
 	dummy = OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 10), "--expect=stay", "--name=Dummy", "--at=6,0.1,2,0,0"])
 	fails += _case("a bank shot skips off the floor into a robot", exe, base + ["--solo", "--port=%d" % (PORT + 10), "--probe=bank", "--hold=nystag", "--auto-alt", "--at=6,0.1,-6,180,-24.6"])

@@ -26,7 +26,8 @@ const NAME_MAX := 16
 const LEVELS := {"greybox": "res://levels/greybox/greybox.tscn", "warehouse": "res://levels/warehouse/warehouse.tscn", "scrapyard": "res://levels/scrapyard/scrapyard.tscn",
 	"factory": "res://levels/factory/factory.tscn",
 	"docks": "res://levels/docks/docks.tscn",
-	"railyard": "res://levels/railyard/railyard.tscn"}
+	"railyard": "res://levels/railyard/railyard.tscn",
+	"delivery": "res://levels/delivery/delivery.tscn"}
 ## Two-eyed heads a player can pick: id -> name shown in the menu.
 const HEADS := {"a": "VISOR", "b": "BINOCULAR", "c": "DOME", "e": "SLAB"}
 
@@ -119,7 +120,7 @@ const LEVEL_TITLES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YAR
 func next_level() -> String:
 	var ids: Array = []
 	for id: String in LEVELS:
-		if id != "greybox":
+		if id != "greybox" and id != "delivery":      # the delivery is made for one mode: never in the rotation
 			ids.append(id)
 	return ids[(ids.find(level_id()) + 1) % ids.size()]
 
