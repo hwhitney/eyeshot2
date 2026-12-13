@@ -233,6 +233,31 @@ func set_hat(value: String) -> void:
 	mats["accent"] = ToonKit.make({"albedo": Color("5736d9"), "gloss": 60.0, "glint_strength": 0.3})
 	ToonKit.dress(_hat_node, mats)
 	_hat_spin = _hat_node.find_child("Hat_propeller_blade", true, false)
+	if hat == "phoropter":
+		_fit_phoropter(Vector3(0.0, top - drop * 0.8 - 0.01, mid))
+
+
+## The phoropter is worn over the eyes, not on the crown. It goes just clear of the lids, its
+## two halves slide along the bridge bar to this head's eyes, and its stand arm reaches back
+## to a clamp on the crown (given in the head's space). See build_hats.py for the parts.
+func _fit_phoropter(crown: Vector3) -> void:
+	var size := clampf(_eye_r / 0.095, 0.85, 1.1)
+	var spread := absf(_eyes[0].position.x - _eyes[-1].position.x) * 0.5
+	if spread < 0.01:
+		spread = 0.09 * size
+	var between: Vector3 = (_eyes[0].position + _eyes[-1].position) * 0.5
+	_hat_node.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * size), between + Vector3(0.0, 0.0, -1.2 * _eye_r - 0.006))
+	for i in 2:
+		var half := _hat_node.find_child("Hat_phoropter_half%d" % i, true, false) as Node3D
+		if half != null:
+			half.position.x = (1.0 - 2.0 * i) * spread / size
+	var arm := _hat_node.find_child("Hat_phoropter_arm", true, false) as Node3D
+	var clamp_foot := _hat_node.find_child("Hat_phoropter_clamp", true, false) as Node3D
+	if arm == null or clamp_foot == null:
+		return
+	clamp_foot.position = _hat_node.transform.affine_inverse() * crown
+	var reach: Vector3 = clamp_foot.position + Vector3(0.0, 0.05, 0.0) - arm.position
+	arm.basis = Basis.looking_at(-reach) * Basis.from_scale(Vector3(1.0, 1.0, reach.length()))
 
 
 func set_body_color(value: Color) -> void:

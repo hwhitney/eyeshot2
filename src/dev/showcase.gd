@@ -38,6 +38,33 @@ func _ready() -> void:
 	ground.material_override = floor_mat
 	add_child(ground)
 
+	# --showcase=hat --hat=ID [--yaw=DEG] [--focus=N]: one hat on each of the four heads, turned
+	# DEG from facing the camera; --focus=N (0..3) moves in on one head.
+	if "--showcase=hat" in OS.get_cmdline_user_args():
+		var yaw := 0.0
+		var one := -1
+		for raw: String in OS.get_cmdline_user_args():
+			if raw.begins_with("--yaw="):
+				yaw = float(raw.substr(6))
+			if raw.begins_with("--focus="):
+				one = int(raw.substr(8))
+		for i in 4:
+			var bot := Eyebot.new()
+			bot.head = StringName("abce"[i])
+			bot.body_color = Color(["5736d9", "ff9a3a", "5eff8f", "ff5e5e"][i])
+			bot.hat = Prefs.hat
+			bot.position = Vector3(i * 1.0, 0, 0)
+			bot.rotation.y = deg_to_rad(180.0 + yaw)
+			add_child(bot)
+		var study := Camera3D.new()
+		add_child(study)
+		study.fov = 22.0
+		var aim := Vector3(1.5 if one < 0 else one * 1.0, 1.84, 0)
+		study.position = aim + Vector3(0, 0.12, 9.5 if one < 0 else 2.9)
+		study.look_at(aim)
+		study.current = true
+		return
+
 	# --showcase=hats: every hat, on each of the four heads in turn.
 	if "--showcase=hats" in OS.get_cmdline_user_args():
 		var _hat_head := 0
