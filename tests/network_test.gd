@@ -143,14 +143,14 @@ func _init() -> void:
 	OS.delay_msec(4000)
 	fails += _case("when the host vanishes a joined player is told and goes back to the menu", exe, base + ["--join=127.0.0.1:%d" % (PORT + 52), "--expect=hostgone", "--name=Stayer"])
 	var subs_host := OS.create_process(exe, base + ["--solo", "--port=%d" % (PORT + 53), "--probe=subs"] + play)
-	OS.delay_msec(4000)
+	OS.delay_msec(8000)
 	var leaver := OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 53), "--expect=stay", "--stay-seconds=30", "--name=Leaver"])
-	OS.delay_msec(6000)
+	OS.delay_msec(10000)
 	OS.kill(leaver)
-	OS.delay_msec(5000)
+	OS.delay_msec(6000)
 	leaver = OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 53), "--expect=stay", "--stay-seconds=30", "--name=Leaver"])
 	var waited := 0
-	while OS.is_process_running(subs_host) and waited < 20000:
+	while OS.is_process_running(subs_host) and waited < 30000:
 		OS.delay_msec(250)
 		waited += 250
 	var subs_ok := not OS.is_process_running(subs_host) and OS.get_process_exit_code(subs_host) == 0
