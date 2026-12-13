@@ -30,6 +30,10 @@ var blow_at := Vector3.ZERO
 var _age := 0.0
 var _bodies: Dictionary = {}
 var _robot: Node3D
+var _limbs: Array[RigidBody3D] = []
+var _flail: Array = []           # per limb: [axis, how fast it thrashes (rad/s), phase]
+
+const FLAIL_S := 1.3             # how long the limbs go on thrashing after the blow
 
 
 func _ready() -> void:
@@ -55,11 +59,15 @@ func _ready() -> void:
 		body.collision_layer = LAYER
 		body.collision_mask = 1
 		body.mass = part[4]
-		body.angular_damp = 2.2
-		body.linear_damp = 0.15
+		# Arms and legs swing freely; only the trunk and head are held back a little.
+		var limb: bool = not (part[0] in ["Hips", "Torso", "Head"])
+		body.angular_damp = 0.25 if limb else 1.1
+		body.linear_damp = 0.05 if limb else 0.12
+		if limb:
+			_limbs.append(body)
 		body.continuous_cd = true
 		var mat := PhysicsMaterial.new()
-		mat.friction = 0.9
+		mat.friction = 0.55 if limb else 0.9
 		mat.bounce = 0.05
 		body.physics_material_override = mat
 		add_child(body)
@@ -92,7 +100,7 @@ func _ready() -> void:
 			pin.global_position = from
 			pin.node_a = pin.get_path_to(_bodies[part[1]])
 			pin.node_b = pin.get_path_to(body)
-			pin.set_param(PinJoint3D.PARAM_DAMPING, 1.4)
+			pin.set_param(PinJoint3D.PARAM_DAMPING, 0.5)
 		var d := body.global_position.distance_to(blow_at)
 		if d < nearest_d:
 			nearest_d = d
@@ -106,6 +114,11 @@ func _ready() -> void:
 		var body: RigidBody3D = _bodies[name]
 		body.linear_velocity = blow * 0.55
 		body.angular_velocity = Vector3(randf_range(-1.5, 1.5), randf_range(-1.5, 1.5), randf_range(-1.5, 1.5))
+	# The limbs are thrown about on their own: each starts with its own fling and spin.
+	for body: RigidBody3D in _limbs:
+		body.linear_velocity += Vector3(randf_range(-2.6, 2.6), randf_range(0.0, 3.2), randf_range(-2.6, 2.6))
+		body.angular_velocity = Vector3(randf_range(-11.0, 11.0), randf_range(-6.0, 6.0), randf_range(-11.0, 11.0))
+		_flail.append([Vector3(randf_range(-1, 1), randf_range(-0.4, 0.4), randf_range(-1, 1)).normalized(), randf_range(7.0, 13.0), randf() * TAU])
 	if nearest != null:
 		nearest.apply_central_impulse(blow * nearest.mass * 1.4)       # the part that took the hit leads
 
@@ -120,6 +133,17 @@ func _process(delta: float) -> void:
 			body.gravity_scale = 0.12
 		if _age > LIFE_S + SINK_S:
 			queue_free()
+
+
+## For the first moments the arms and legs thrash, each to its own beat, dying away.
+func _physics_process(_delta: float) -> void:
+	if _age >= FLAIL_S:
+		return
+	var left := 1.0 - _age / FLAIL_S
+	for i in _limbs.size():
+		var body := _limbs[i]
+		var f: Array = _flail[i]
+		body.apply_torque((f[0] as Vector3) * sin(_age * float(f[1]) + float(f[2])) * body.mass * 5.5 * left)
 
 
 ## Where the middle of the body is now (for a camera to watch).

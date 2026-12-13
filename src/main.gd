@@ -354,6 +354,14 @@ func _perf_tick() -> void:
 			_perf_slow += 1
 		if dt > 0.100:
 			_perf_stall += 1
+			print("PERF stall %.0f ms at %.1f s (round clock %.1f)" % [dt * 1000.0, Time.get_ticks_msec() / 1000.0, _game.round_left if _game != null else -1.0])
+			if _game != null and _game.local_player != null and _perf_stall <= 12:
+				print("PERF   at %s alive=%s  process %.0f ms physics %.0f ms  objects %d nodes %d  bodies %d pairs %d  vision: %s" % [
+					_game.local_player.global_position.snapped(Vector3.ONE * 0.1), _game.alive,
+					Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+					Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
+					Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS), Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS),
+					" / ".join(_game.vision.readout()) if _game.vision != null and _game.vision.has_method("readout") else "?"])
 	_perf_last_usec = now
 
 

@@ -139,6 +139,9 @@ var _death_clock := 0.0
 ## Round over and the camera is on whoever came top (the HUD moves the board aside for them).
 var watching_winner := false
 var _contagion_tick := 0.0
+var _ride_node: Node3D                 # the pallet truck we are riding, if any
+var _ride_last := Vector3.ZERO
+var _ride_left := 0.0
 var _winner_dir := Vector3.ZERO
 var _death_side := 0.0
 var _was_corrected := false
@@ -251,6 +254,54 @@ func _spawn_local() -> void:
 	_apply_prefs()
 	_apply_debug_args()
 	set_paused(Args.parse().has("paused"))   # --paused: open on the pause menu (screenshots)
+	_prewarm()
+
+
+## Shaders are compiled the first time something is drawn, and that is a freeze
+## of up to a second, mid-fight, the first time a new gun, hat or effect comes
+## into view. So at the start everything is drawn once, a centimetre tall at the
+## bottom edge of the view, for half a second.
+func _prewarm() -> void:
+	if Net.is_dedicated or DisplayServer.get_name() == "headless" or local_player == null:
+		return
+	var stage := Node3D.new()
+	stage.name = "Prewarm"
+	local_player.camera.add_child(stage)
+	stage.position = Vector3(0.0, -2.0, -3.0)
+	stage.scale = Vector3.ONE * 0.01
+	var hats: Array = Cosmetics.HATS.keys()
+	var heads: Array = Net.HEADS.keys()
+	for i in maxi(hats.size(), Weapons.ALL.size()):
+		var bot := Eyebot.new()
+		bot.head = StringName(heads[i % heads.size()])
+		bot.weapon = Weapons.ALL[i % Weapons.ALL.size()].id
+		bot.hat = hats[i % hats.size()]
+		stage.add_child(bot)
+		bot.position = Vector3(i * 2.0 - 20.0, 0.0, 0.0)
+		bot.body_color = (BODY_COLORS + Net.TEAM_COLORS + Net.OUTBREAK_COLORS)[i % (BODY_COLORS.size() + 4)]
+	var kinds: Array = [&"glasses", &"contacts", &"health", &"eyedrops", &"clarity"]
+	for def: WeaponDef in Weapons.ALL:
+		if def.id != Weapons.SPAWN_WEAPON:          # the penlight is never lying about
+			kinds.append(def.id)
+	for i in kinds.size():
+		var item := Pickup.new()
+		item.kind = kinds[i]
+		stage.add_child(item)
+		item.position = Vector3(i * 2.0 - 20.0, 0.0, 3.0)
+	# Effects: a tracer, a puff, a burst and a blast, and every particle system the level keeps switched off.
+	var at := stage.global_position
+	ShotFx.tracer(stage, at, at + Vector3(0.02, 0, 0))
+	ShotFx.puff(stage, at, at + Vector3(0.02, 0, 0), 0.2)
+	ShotFx.burst(stage, at, Color.WHITE, 4)
+	ShotFx.boom(stage, at, 0.5)
+	for p: GPUParticles3D in level.find_children("*", "GPUParticles3D", true, false):
+		var copy := p.duplicate() as GPUParticles3D
+		stage.add_child(copy)
+		copy.position = Vector3.ZERO
+		copy.emitting = true
+	get_tree().create_timer(0.6).timeout.connect(func() -> void:
+		if is_instance_valid(stage):
+			stage.queue_free())
 
 
 ## World brightness is a property of the 3D scene, so it never touches the HUD.
@@ -338,6 +389,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_tick_ride(delta)
 	if server != null:
 		server.tick(delta)
 		if bots != null:
@@ -794,6 +846,28 @@ func _sync_remotes() -> void:
 			_remotes.erase(id)
 			if server != null:
 				server.forget(id)
+
+
+## Riding a pallet truck: we move as it moves and are drawn back onto it, so we
+## can still lean, turn and shoot. A jump, a knock-out, or being pulled off ends it.
+func _tick_ride(delta: float) -> void:
+	if _ride_node == null:
+		return
+	_ride_left -= delta
+	var gone: bool = not is_instance_valid(_ride_node) or local_player == null or not alive
+	if not gone:
+		var at := _ride_node.global_position
+		var gap := Vector3(at.x - local_player.global_position.x, 0.0, at.z - local_player.global_position.z)
+		if _ride_left <= 0.0 or gap.length() > 1.8 or Input.is_action_just_pressed(&"jump"):
+			gone = true
+		else:
+			local_player.ride = (at - _ride_last) / maxf(delta, 0.001) + gap * 6.0
+			local_player.ride.y = 0.0
+			_ride_last = at
+	if gone:
+		if local_player != null:
+			local_player.ride = Vector3.ZERO
+		_ride_node = null
 
 
 func _process(_delta: float) -> void:
@@ -1790,6 +1864,15 @@ func _ev_prop(idx: int, action: StringName, args: Array) -> void:
 		&"roll":
 			var t := create_tween()
 			t.tween_method(func(p: Vector3) -> void: PropFx.place(prop, p), args[0], args[1], args[2]).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			if args.size() > 3 and int(args[3]) == multiplayer.get_unique_id() and local_player != null and alive:
+				# We kicked it off: step on and go with it.
+				var on: Vector3 = args[0]
+				local_player.global_position = Vector3(on.x, local_player.global_position.y, on.z)
+				_ride_node = node
+				_ride_last = node.global_position
+				_ride_left = float(args[2]) + 0.1
+				if hud != null:
+					hud.show_notice("RIDING — JUMP TO GET OFF")
 		&"smoke":
 			PropFx.smoke(self, args[0], args[1], PropServer.SMOKE_RADIUS)
 		&"open":

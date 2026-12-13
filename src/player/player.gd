@@ -162,11 +162,11 @@ func _physics_process(delta: float) -> void:
 
 	# A shove (a blast) rides on top of the walk and dies away on its own, so
 	# it carries us without being wiped by the instant-stop ground movement.
-	velocity.x = horizontal.x + _shove.x + carry.x
-	velocity.z = horizontal.z + _shove.z + carry.z
+	velocity.x = horizontal.x + _shove.x + carry.x + ride.x
+	velocity.z = horizontal.z + _shove.z + carry.z + ride.z
 	move_and_slide()
-	velocity.x -= _shove.x + carry.x
-	velocity.z -= _shove.z + carry.z
+	velocity.x -= _shove.x + carry.x + ride.x
+	velocity.z -= _shove.z + carry.z + ride.z
 	_shove = _shove.move_toward(Vector3.ZERO, (26.0 if is_on_floor() else 9.0) * delta)
 	_update_view(delta)
 
@@ -303,6 +303,8 @@ func place(pos: Vector3, yaw: float = NAN) -> void:
 ## Thrown by a blast: an upward kick and a horizontal push that fades.
 ## The speed of a moving floor under us (a conveyor): the level sets it each physics frame.
 var carry := Vector3.ZERO
+## The same for something we are riding (a pallet truck); set by the game each frame.
+var ride := Vector3.ZERO
 
 func shove(push: Vector3) -> void:
 	_shove += Vector3(push.x, 0.0, push.z)

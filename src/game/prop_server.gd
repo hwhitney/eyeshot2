@@ -8,7 +8,7 @@ const USE_RANGE := 2.8
 const KINDS := {
 	&"extinguisher": ["SET OFF THE EXTINGUISHER\nfills the aisle with a cloud nobody sees through", 22.0],
 	&"forklift": ["SEND THE FORKLIFT\nit charges ahead and flattens whoever is in the way", 12.0],
-	&"jack": ["SHOVE THE PALLET TRUCK\nit rolls the way you are facing", 1.4],
+	&"jack": ["RIDE THE PALLET TRUCK\nit rolls the way you are facing · jump to get off", 1.4],
 	&"desk": ["CHECK THE CAMERAS\nshows you everyone through the walls for a moment", 40.0],
 	&"cabinet": ["SEARCH THE LOCKER\nthere may be something useful in it", 40.0],
 	&"crate": ["RUMMAGE IN THE CRATE\nsomebody left kit in here", 30.0],
@@ -190,13 +190,13 @@ func request_use(id: int, idx: int, facing: Vector3) -> void:
 			game.broadcast(&"_ev_prop", [idx, &"drive", [p["pos"], to, p["run"]["out"], 0.7, p["run"]["back"]]])
 		&"jack":
 			var dir := Vector3(facing.x, 0, facing.z).normalized()
-			var reach := _clear_run(p["pos"], dir, 9.0, 1.0)
+			var reach := _clear_run(p["pos"], dir, 16.0, 1.0)
 			if reach < 0.4:
 				p["ready_at"] = now + 400
 				return
 			var to: Vector3 = p["pos"] + dir * reach
 			p["run"] = {"from": p["pos"], "to": to, "t0": now, "out": 0.25 + reach / 9.0, "wait": 0.0, "back": 0.0, "hit": [id], "by": id, "returns": false}
-			game.broadcast(&"_ev_prop", [idx, &"roll", [p["pos"], to, p["run"]["out"]]])
+			game.broadcast(&"_ev_prop", [idx, &"roll", [p["pos"], to, p["run"]["out"], id]])       # whoever kicked it off rides it
 		&"desk":
 			game.broadcast(&"_ev_prop", [idx, &"cameras", [id, CAMERA_S]])
 		&"cabinet", &"crate":
