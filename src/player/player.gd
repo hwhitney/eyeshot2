@@ -108,7 +108,7 @@ func _physics_process(delta: float) -> void:
 		_walked += Vector2(velocity.x, velocity.z).length() * delta
 		if _walked > 2.3:
 			_walked = 0.0
-			Sfx.play(&"step", Vector3.INF, -12.0, 0.12)
+			Sfx.play(&"step", Vector3.INF, -18.0, 0.12)
 
 	_update_squint(active, delta)
 	_update_crouch_and_slide(active, grounded, wish)

@@ -102,5 +102,5 @@ func _process(delta: float) -> void:
 		_walked += Vector2(global_position.x - before.x, global_position.z - before.z).length()
 		if _walked > 2.1:
 			_walked = 0.0
-			Sfx.play(&"step", global_position, 2.0, 0.12)
+			Sfx.play(&"step", global_position, -2.0, 0.12)
 	rotation.y = lerp_angle(rotation.y, _target_yaw, k)
