@@ -27,6 +27,11 @@ var glasses_style := 0
 ## the hands and the gun are sharp and anything far is not.
 const BIFOCAL_ADD_D := 2.0
 var bifocal := false
+## An objective mode's hold on this eye (see objective_view.gd): extra short sight in
+## dioptres, or sight made perfect, and a few words saying why.
+var mode_shift := 0.0
+var mode_clear := false
+var mode_note := ""
 ## Progressives: the same add, reached gradually down the lens with no line. The price is
 ## unwanted astigmatism low and to the sides of each lens: about this many dioptres at worst.
 const PROGRESSIVE_SWIM_D := 1.0
@@ -230,14 +235,14 @@ func myopia_diopters() -> float:
 ## reshapes the eye to zero; a myopia hit pushes it short-sighted for a while,
 ## and no lens the player is wearing was made for that.
 func error_bare() -> float:
-	if corrected:
+	if corrected or mode_clear:
 		return 0.0
-	return (0.0 if has_surgery() else rx_sphere) - myopia_diopters()
+	return (0.0 if has_surgery() else rx_sphere) - myopia_diopters() - mode_shift
 
 
 ## The error left when looking through the lens being worn.
 func error_lensed() -> float:
-	if corrected:
+	if corrected or mode_clear:
 		return 0.0
 	if aid == &"glasses" or aid == &"contacts":
 		return error_bare() - lens_power
@@ -458,6 +463,10 @@ func readout() -> PackedStringArray:
 		out.append("GLAUCOMA   field %d%%   %.1fs" % [roundi(tunnel_radius() * 100.0), time_left(&"glaucoma")])
 	if time_left(&"cataract") > 0.0:
 		out.append("CATARACT   lens opacity %d%%   %.1fs" % [roundi(cataract_amount() * 100.0), time_left(&"cataract")])
+	if mode_clear:
+		out.append("IN FOCUS   perfect sight here")
+	elif mode_shift > 0.05:
+		out.append("OUT OF FOCUS   −%.2f D   %s" % [mode_shift, mode_note])
 	for side: StringName in [&"left", &"right"]:
 		if patch_amount(side) > 0.0:
 			out.append("%s EYE PATCHED   monocular   %.1fs" % [str(side).to_upper(), time_left(StringName("patch_" + str(side)))])

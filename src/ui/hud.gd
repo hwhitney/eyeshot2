@@ -511,6 +511,10 @@ func _process(delta: float) -> void:
 		var mine := Net.team_of(multiplayer.get_unique_id())
 		var sides := Net.team_names()
 		_timer.text += "\n%s%s %d  ·  %d %s%s" % ["▸" if mine == 0 else "", sides[0], total[0], total[1], sides[1], "◂" if mine == 1 else ""]
+	if game.objective_view != null and not game.round_over:
+		var line: String = game.objective_view.hud_text()
+		if line != "":
+			_timer.text = "%d:%02d\n%s" % [left / 60, left % 60, line]
 	_timer.add_theme_color_override("font_color", C_BAD if left <= 30 else C_TEXT)
 	var show_board: bool = game.round_over or Input.is_action_pressed(&"scoreboard")
 	_board_box.visible = show_board

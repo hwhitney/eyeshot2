@@ -5,6 +5,7 @@ extends RefCounted
 ##
 ## Lives inside game.gd on the hosting peer only. It never touches visuals.
 
+const Objectives := preload("res://src/game/objectives.gd")
 const Weapons := preload("res://src/weapons/weapons.gd")
 const RocketPath := preload("res://src/weapons/rocket_path.gd")
 
@@ -69,6 +70,7 @@ var pink_after_damage := 16
 
 var last: Dictionary = {}       # peer id -> { pos, yaw, pitch, flags, msec, speed }
 var players: Dictionary = {}    # peer id -> per-player state (see state())
+var objectives: RefCounted            ## the objective mode being played, or null (see objectives.gd)
 var pickups: Dictionary = {}    # pickup id -> { kind, pos, lens_hp, worn_s, home }
 var _homes: Array = []          # level-placed pickups: [{ kind, pos, respawn_at }]
 var _next_pickup_id := 1
@@ -111,9 +113,14 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 	props.setup(self, game, game.level.props())
 	if Net.outbreak():
 		_outbreak_reset()
+	if Objectives.is_objective(str(Net.settings.get("mode", "solo"))):
+		objectives = Objectives.new()
+		objectives.setup(self, game)
 	for point: Dictionary in game.level.pickup_points():
 		if Net.twist() == "bare" and point["kind"] in [&"glasses", &"contacts"]:
 			continue
+		if objectives != null and objectives.mode == "specs" and point["kind"] in [&"glasses", &"contacts", &"prk", &"lasik", &"eyedrops", &"clarity"]:
+			continue          # one good pair, and nothing else for the eyes
 		if point["kind"] == &"clarity":
 			_homes.append({"kind": point["kind"], "pos": point["pos"], "respawn_at": Time.get_ticks_msec() + clarity_first_ms})
 			continue
@@ -166,7 +173,7 @@ func forget(id: int) -> void:
 # ---- match flow ---------------------------------------------------------------
 
 func _tick_round(now: int) -> void:
-	if round_active and now >= round_ends_msec:
+	if round_active and (now >= round_ends_msec or (objectives != null and objectives.over)):
 		round_active = false
 		_next_round_msec = now + RESULTS_MS
 		for id: int in players:
@@ -186,6 +193,8 @@ func _tick_round(now: int) -> void:
 
 func _start_round(now: int) -> void:
 	round_active = true
+	if objectives != null:
+		objectives.reset()
 	rockets.clear()
 	bolts.clear()
 	round_ends_msec = now + int(round_seconds * 1000.0)
@@ -233,7 +242,9 @@ func _awards() -> Array:
 				best_name = scores[id]["name"]
 		if best > 0:
 			out.append([spec[0], best_name, "%d %s" % [best, spec[2]]])
-	if Net.outbreak():
+	if objectives != null:
+		out.push_front(objectives.summary())
+	elif Net.outbreak():
 		var clear := PackedStringArray()
 		for id: int in Net.players:
 			if Net.team_of(id) == 0:
@@ -344,6 +355,8 @@ func tick(delta: float) -> void:
 	if not round_active:
 		return
 	_tick_outbreak(now)
+	if objectives != null:
+		objectives.tick(now, delta)
 	_tick_rockets(delta)
 	_tick_bolts(delta)
 	props.tick()
@@ -433,6 +446,8 @@ func _respawn(id: int, s: Dictionary, now: int) -> void:
 	s["safe_until"] = now + SPAWN_SAFE_MS
 	game.send_to(id, &"_ev_vitals", [s["hp"], s["armor"]])
 	var spawn: Transform3D = _far_spawn(id)
+	if objectives != null and objectives.spawn_for(id) != null:
+		spawn = objectives.spawn_for(id)
 	var yaw := spawn.basis.get_euler().y
 	# Record the spawn as their position so the move check accepts the jump.
 	last[id] = {"pos": spawn.origin, "yaw": yaw, "pitch": 0.0, "flags": 0, "msec": now, "speed": 0.0}
@@ -1449,6 +1464,8 @@ func _try_pickups(id: int, s: Dictionary, pos: Vector3, now: int) -> void:
 				continue          # a robot never puts back a pair it would have to take straight out
 			_take_pickup(pid, now)
 			_set_aid(id, kind, p["lens_hp"], p["worn_s"], &"fitted", p["power"])
+			if objectives != null and objectives.mode == "specs":
+				game.send_to(id, &"_ev_lens", [float(s["rx"][0]), true])       # the one good pair suits whoever wears it
 			return
 		if Net.outbreak() and Net.team_of(id) == 1:
 			continue          # the pink-eyed carry the penlight and nothing else

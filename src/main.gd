@@ -39,7 +39,7 @@ func _ready() -> void:
 		Net.settings["twist"] = str(_args["twist"])
 	if _args.has("teams"):
 		Net.settings["mode"] = "teams"
-	if _args.get("mode", "") in ["solo", "teams", "outbreak"]:
+	if _args.get("mode", "") in ["solo", "teams", "outbreak", "ctf", "hill", "payload", "stations", "specs"]:
 		Net.settings["mode"] = str(_args["mode"])
 	Net.settings["bot_tier"] = str(_args.get("bot-tier", Net.settings["bot_tier"]))
 	Net.settings["round_seconds"] = float(_args.get("round-seconds", Net.settings["round_seconds"]))
@@ -228,6 +228,20 @@ func _process(_delta: float) -> void:
 			print("AUTOTEST eyeswap: still wearing %s" % worn)
 			_args.erase("probe")
 			_finish(false)
+	if _game != null and _args.get("probe", "") == "objective" and _game.server != null and _game.server.objectives != null:
+		# An objective mode with robots only: within the time, somebody must have got somewhere with it.
+		var obj: RefCounted = _game.server.objectives
+		if _probe_msec == 0:
+			_probe_msec = Time.get_ticks_msec()
+		var moved: bool = float(obj.score[0]) + float(obj.score[1]) > 0.5 or not obj._held.is_empty() or obj._cart_m > 3.0
+		if obj.mode == "payload":
+			moved = obj._cart_m > 3.0
+		if obj.mode == "ctf":
+			moved = int(obj._flags[0]["state"]) != 0 or int(obj._flags[1]["state"]) != 0 or float(obj.score[0]) + float(obj.score[1]) > 0.0
+		if moved or Time.get_ticks_msec() - _probe_msec > 80000:
+			print("AUTOTEST %s after %d s: score %s, state %s" % [obj.mode, (Time.get_ticks_msec() - _probe_msec) / 1000, obj.score, obj.st])
+			_args.erase("probe")
+			_finish(moved)
 	if _game != null and _args.get("probe", "") == "hunted" and _game.stats["deaths"] > 0:
 		print("AUTOTEST bots found and killed the hosting player")
 		_args.erase("probe")

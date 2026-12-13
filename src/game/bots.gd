@@ -77,14 +77,18 @@ func _bake_navigation() -> void:
 
 
 func tick(delta: float) -> void:
-	if bots.is_empty():
-		return
 	if _region == null:
 		_bake_in -= 1
 		if _bake_in <= 0:
 			_bake_navigation()
 		return
 	if NavigationServer3D.map_get_iteration_id(_map) == 0:
+		return
+	if server.objectives != null and server.objectives.needs_path():
+		# The kiosk's road is the walking route between the two ends.
+		var ends: Array[Vector3] = server.objectives.ends()
+		server.objectives.set_path(NavigationServer3D.map_get_path(_map, ends[0], ends[1], true))
+	if bots.is_empty():
 		return
 	var clock := Time.get_ticks_msec() / 1000.0
 	for b: Dictionary in bots:
@@ -339,8 +343,15 @@ func _choose_goal(b: Dictionary, s: Dictionary) -> Vector3:
 	elif int(s["hp"]) < 12:
 		want = [&"health"]
 	var best := _nearest_pickup(b, want)
-	if best != Vector3.INF:
+	if best != Vector3.INF and (server.objectives == null or want == AIDS or (b["pos"] as Vector3).distance_to(best) < 12.0):
 		return best
+	if server.objectives != null:
+		# The objective comes before wandering (but after eyes, and a gun or health that is close by).
+		var task: Vector3 = server.objectives.bot_goal(b["id"], b["pos"])
+		if task != Vector3.INF:
+			return task
+		if best != Vector3.INF:
+			return best
 	# The prize, when it is up and not far.
 	if want.is_empty():
 		var prize := _nearest_pickup(b, [&"clarity"])

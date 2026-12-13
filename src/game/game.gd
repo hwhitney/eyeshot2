@@ -32,6 +32,7 @@ const VisionRig := preload("res://src/vision/vision_rig.gd")
 const Hud := preload("res://src/ui/hud.gd")
 const Pickup := preload("res://src/game/pickup.gd")
 const ShotFx := preload("res://src/fx/shot_fx.gd")
+const ObjectiveView := preload("res://src/game/objective_view.gd")
 const Kiosk := preload("res://src/props/kiosk.gd")
 const Eggs := preload("res://src/game/eggs.gd")
 const TestPlate := preload("res://src/fx/test_plate.gd")
@@ -104,6 +105,7 @@ var _rockets: Dictionary = {}       # rocket id -> RocketFx in flight
 var _bolts: Dictionary = {}         # bolt id -> BoltFx in flight
 ## The gun at our feet that E would swap in (its slot is already full), or &"".
 var swap_offer: StringName = &""
+var objective_view: Node3D             # draws the objective mode, when one is being played
 var aid_offer: Node3D                  # eyewear on the floor that E would swap ours for
 var _scope := 0.0                   # 0 = from the hip, 1 = eye at the scope
 var _pickup_nodes: Dictionary = {}  # pickup id -> Pickup
@@ -203,7 +205,7 @@ func _ready() -> void:
 	if multiplayer.is_server():
 		server = MatchServer.new()
 		server.setup(self, Args.parse())
-		if int(Net.settings["bots"]) > 0:
+		if int(Net.settings["bots"]) > 0 or str(Net.settings.get("mode", "")) == "payload":      # the kiosk's road needs the robots' map
 			bots = Bots.new()
 			var steered := PackedStringArray(PLAYTEST_ROBOTS) if str(Net.settings.get("playtest_dir", "")) != "" else PackedStringArray()
 			bots.setup(self, server, int(Net.settings["bots"]), str(Net.settings["bot_tier"]), steered)
@@ -1122,6 +1124,23 @@ func _announce_level() -> void:
 		return
 	var twist := str(Net.TWISTS[Net.twist()][0]) if Net.twist() != "none" else ""
 	hud.show_banner(Net.LEVEL_TITLES[Net.level_id()] + ("  ·  " + twist if twist != "" else ""))
+
+
+## An objective mode's state, four times a second (see objectives.gd).
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _ev_obj(state: Dictionary) -> void:
+	if objective_view == null:
+		objective_view = ObjectiveView.new()
+		objective_view.game = self
+		add_child(objective_view)
+	objective_view.apply(state)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _ev_obj_note(text: String, side: int) -> void:
+	if hud != null:
+		hud.show_notice(text)
+	Sfx.play(&"pickup" if side == Net.team_of(multiplayer.get_unique_id()) or side < 0 else &"hurt", Vector3.INF, -6.0)
 
 
 @rpc("authority", "call_remote", "reliable")

@@ -165,7 +165,7 @@ const TEAM_NAMES: Array[String] = ["VIOLET", "AMBER"]
 const TEAM_COLORS: Array[Color] = [Color("5736d9"), Color("ff9a3a")]
 
 func teams_on() -> bool:
-	return str(settings.get("mode", "solo")) in ["teams", "outbreak"]
+	return str(settings.get("mode", "solo")) in ["teams", "outbreak", "ctf", "hill", "payload", "stations"]
 
 
 ## OUTBREAK: one robot starts the round with conjunctivitis, and whoever a

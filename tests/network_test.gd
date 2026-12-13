@@ -125,9 +125,14 @@ func _init() -> void:
 	# Second tricks added with the newer guns: the Desiccator's dash and the Detacher's mine.
 	fails += _case("the Desiccator's dash throws its owner forward", exe, base + ["--solo", "--port=%d" % (PORT + 7), "--probe=dash", "--hold=desiccator", "--auto-alt", "--at=0,0.1,0,0,0"])
 	fails += _case("a robot that walks up to a mine sets it off", exe, base + ["--solo", "--port=%d" % (PORT + 8), "--bots=2", "--bot-tier=hard", "--probe=mine", "--hold=detacher", "--auto-alt", "--at=0,0.1,0,0,-30"])
+	fails += _case("E swaps the eyewear worn for a pair on the floor", exe, base + ["--solo", "--port=%d" % (PORT + 31), "--probe=eyeswap", "--bots=0", "--level=warehouse", "--at=0,0.1,-10,0,0"])
+	var obj_port := PORT + 40
+	for obj_mode: Array in [["ctf", "LENS HEIST: a robot lifts a lens"], ["hill", "FOCAL POINT: a side holds the point"], ["payload", "KIOSK RUN: the kiosk rolls"],
+			["stations", "CHART WAR: a chart is scored on"], ["specs", "ONE GOOD PAIR: a robot wears the glasses"]]:
+		fails += _case(obj_mode[1], exe, base + ["--solo", "--port=%d" % obj_port, "--mode=%s" % obj_mode[0], "--bots=6", "--bot-tier=medium", "--level=warehouse", "--probe=objective"])
+		obj_port += 1
 	# The Nystagmatic's bank shot: aimed at the floor half way to a robot standing 8 m off, the round skips up into it.
 	dummy = OS.create_process(exe, base + ["--join=127.0.0.1:%d" % (PORT + 10), "--expect=stay", "--name=Dummy", "--at=6,0.1,2,0,0"])
-	fails += _case("E swaps the eyewear worn for a pair on the floor", exe, base + ["--solo", "--port=%d" % (PORT + 31), "--probe=eyeswap", "--bots=0", "--level=warehouse", "--at=0,0.1,-10,0,0"])
 	fails += _case("a bank shot skips off the floor into a robot", exe, base + ["--solo", "--port=%d" % (PORT + 10), "--probe=bank", "--hold=nystag", "--auto-alt", "--at=6,0.1,-6,180,-24.6"])
 	OS.kill(dummy)
 	# Level rotation: when the round ends the whole session moves to the next level, robots and joined players with it.
