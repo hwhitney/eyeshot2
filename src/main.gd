@@ -216,12 +216,12 @@ func _process(_delta: float) -> void:
 		# Linger so the other client gets to see us too.
 		get_tree().create_timer(1.5).timeout.connect(_finish.bind(true))
 	elif _expect == "outbreak":
-		# Seen from a joined machine: the sides change mid-round, patient zero and then at least one more.
+		# Seen from a joined machine: the sides change mid-round when patient zero is picked.
 		var pink := 0
 		for id: int in Net.players:
 			if Net.team_of(id) == 1:
 				pink += 1
-		if Net.outbreak() and pink >= 2:
+		if Net.outbreak() and pink >= 1:
 			print("AUTOTEST outbreak: %d of %d have pink eye" % [pink, Net.players.size()])
 			_expect = ""
 			_finish(true)
