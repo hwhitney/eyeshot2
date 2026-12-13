@@ -1,7 +1,9 @@
 extends Node
-## Sound effects. Every sound is synthesised by tools/gen_sounds.py into
-## art/audio; this plays them by name, in the world (heard from where they
-## happen) or flat (the player's own actions and the interface).
+## Sound effects. Every sound is cut from a real recording by tools/build_sounds.py
+## into art/audio (sources and licences in art/audio/CREDITS.md); this plays them by
+## name, in the world (heard from where they happen) or flat (the player's own
+## actions and the interface). A sound may have several takes, name_1.wav,
+## name_2.wav and so on: one is picked at random each time, never the same twice running.
 ##   Sfx.play(&"pickup")                    flat
 ##   Sfx.play(&"boom", at)                  in the world
 ## Silent on a dedicated server and in headless runs.
@@ -10,6 +12,8 @@ const DIR := "res://art/audio/"
 const MAX_VOICES := 28
 
 var _streams: Dictionary = {}          # name -> AudioStream, or null when there is no such file
+var _takes: Dictionary = {}            # name -> Array of AudioStream (name_1.wav ...), empty when it has none
+var _last_take: Dictionary = {}        # name -> index of the take played last
 var _voices: Array[Node] = []
 var _muted := false
 var _bed: AudioStreamPlayer
@@ -36,12 +40,32 @@ func _stream(sound: StringName) -> AudioStream:
 	return _streams[sound]
 
 
+## One of the sound's takes if it has any, else the sound itself.
+func _pick(sound: StringName) -> AudioStream:
+	if not _takes.has(sound):
+		var found: Array = []
+		for i: int in range(1, 9):
+			var path := DIR + str(sound) + "_%d.wav" % i
+			if not ResourceLoader.exists(path):
+				break
+			found.append(load(path))
+		_takes[sound] = found
+	var takes: Array = _takes[sound]
+	if takes.is_empty():
+		return _stream(sound)
+	var i := randi() % takes.size()
+	if takes.size() > 1 and i == int(_last_take.get(sound, -1)):
+		i = (i + 1) % takes.size()
+	_last_take[sound] = i
+	return takes[i]
+
+
 ## `at` in world space, or Vector3.INF for a flat sound. `gain_db` trims it;
 ## `spread` is how far the pitch may wander either way, so repeats do not drone.
 func play(sound: StringName, at: Vector3 = Vector3.INF, gain_db: float = 0.0, spread: float = 0.05) -> void:
 	if _quiet():
 		return
-	var stream := _stream(sound)
+	var stream := _pick(sound)
 	if stream == null:
 		return
 	var now := Time.get_ticks_msec()
