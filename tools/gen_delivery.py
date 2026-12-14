@@ -6,7 +6,8 @@ tools/blender/build_delivery.py, with crates, pallets, a forklift and pallet
 trucks borrowed from the warehouse, containers and drums from the scrap yard and
 barriers from the docks), a box of collision for every solid thing, the truck,
 and the markers: the payload's route, the spawns for each side at each stage,
-pickups, stations, usable props and where the lamps hang.
+pickups, stations, usable props (the coffee machines among them), the safe zone
+round each spawn area, and where the lamps hang.
 
 The level is made for one mode, KIOSK RUN: a crated kiosk is pulled from the
 packing bench in the warehouse to a truck (HAUL 1), driven down the road to the
@@ -126,7 +127,7 @@ def car(name, x, y, yaw, kind="car"):
         lsolid(name + "Screen", x, y, 0.0, yaw, (-0.97, 1.3, 1.25), (0.97, 1.9, 2.2))
 
 
-OWN = ("hall", "yard", "street", "mall", "installs", "backdrop", "truck", "tail_lift", "kiosk_crate", "car", "van")
+OWN = ("hall", "yard", "street", "mall", "installs", "backdrop", "truck", "tail_lift", "kiosk_crate", "car", "van", "zones", "coffee_machine")
 YARD = ("container", "drum")
 WARE = ("pallet_jack", "pallets", "open_crate", "extinguisher", "forklift")
 header = ['[gd_scene format=3]\n', '[ext_resource type="Script" path="res://levels/delivery/delivery.gd" id="1"]',
@@ -141,12 +142,12 @@ nodes.append(f'''[node name="Delivery" type="Node3D"]
 script = ExtResource("1")
 bounds = AABB({XW - 2:g}, -3, -{L.YB + 2.6:g}, {XE - XW + 4:g}, 24, {2 * L.YB + 5.2:g})
 ''')
-for holder in ("Parts", "Boxes", "Crates", "Cars", "Props", "Spawns", "Pickups", "Stations", "Places", "Route", "Lamps", "Installs", "InstallLamps", "Closed"):
+for holder in ("Parts", "Boxes", "Crates", "Cars", "Props", "Spawns", "Pickups", "Stations", "Places", "Route", "Lamps", "Installs", "InstallLamps", "Closed", "SafeZones"):
     nodes.append(f'[node name="{holder}" type="Node3D" parent="."]\n')
 nodes.append('[node name="Solid" type="StaticBody3D" parent="."]\n')
 
 # ---- the ground, the sky's edges, and everything build_delivery.py drew ----
-for name in ("hall", "yard", "street", "mall", "backdrop"):
+for name in ("hall", "yard", "street", "mall", "backdrop", "zones"):
     model(name.capitalize(), name)
 solid("Ground", (XW - 4, -L.YB - 4, -1.0), (XE + 4, L.YB + 4, 0.0))
 solid("WallN", (XW - 1, L.YB, 0), (XE + 1, L.YB + 1, L.SKY))
@@ -201,14 +202,14 @@ nodes.append('[node name="Model" parent="Truck" instance=ExtResource("truck")]\n
 nodes.append('[node name="TailLift" parent="Truck" instance=ExtResource("tail_lift")]\n')
 
 # ---- the warehouse ----
-for i, (x, y) in enumerate(((-97.9, 8.0), (-97.9, 9.5), (-97.9, -8.6))):       # crates already packed, waiting their turn
+for i, (x, y) in enumerate(((-97.9, 8.0), (-97.9, 6.5), (-97.9, -8.6))):       # crates already packed, waiting their turn
     model(f"Packed{i}", "kiosk_crate", x, y, 0.0, (0, 90, 0)[i])
     solid(f"Packed{i}Solid", (x - 0.52, y - 0.52, 0), (x + 0.52, y + 0.52, 2.42))
 crates("HgA", -76.0, -15.6, 0.0, 90, high=3, wide=2)                              # high ground in the south aisle: three steps of crates
 crates("HgB", -76.0, -13.3, 0.0, 90, high=2, wide=2)
 crates("HgC", -76.0, -11.5, 0.0, 90, high=1, wide=1)
 crates("NaA", -80.0, 11.4, 0.0, 90, high=2, wide=1)
-crates("NaB", -89.5, 13.6, 0.0, 0, high=1, wide=2)
+crates("NaB", -87.0, 16.3, 0.0, 0, high=1, wide=2)                                  # clear of the gate of the Ops corner
 crates("MzA", -62.2, 7.5, L.MEZ_Z, 0, high=1)                                     # cover up on the gantry
 crates("MzB", -62.2, -7.5, L.MEZ_Z, 0, high=1)
 model("Forklift0", "forklift", -70.5, -5.4, 0.0, 30, parent="Props")
@@ -260,34 +261,50 @@ for i, (x, y, yaw) in enumerate(((-83.0, L.HY - 0.06, 0), (-83.0, -L.HY + 0.06, 
                                  (83.4, -L.CON + 0.06, 180), (L.SHOP_X0 - 0.46, 13.0, -90), (L.MX0 - 0.06, -12.0, -90))):
     model(f"Extinguisher{i}", "extinguisher", x, y, 0.0, yaw, parent="Props")
 
-# ---- where the two sides come in. v = violet (delivering), a = orange (stopping them); 0, 1, 2 = warehouse, road, retail ----
-SPAWNS = {
-    "v0": ((-96.4, 7.0, -90), (-96.4, 11.5, -90), (-96.4, -6.8, -90), (-96.4, -11.5, -90), (-95.0, 14.6, -90), (-95.0, -14.8, -90)),
-    "a0": ((-57.5, 14.5, 90), (-55.0, 16.4, 90), (-53.5, 13.5, 90), (-54.0, -14.0, 90), (-57.5, -16.5, 90), (-54.6, -18.2, 90)),
-    "v1": ((-62.5, 8.0, -90), (-62.5, -8.0, -90), (-56.5, 7.0, -90), (-56.8, -4.6, -90), (-57.4, 11.6, -90), (-58.3, -13.8, -90)),
-    "a1": ((-22.0, 18.9, 90), (-14.0, 18.9, 90), (-8.8, 15.6, 180), (-17.0, -18.9, 90), (-8.0, -18.9, 90), (-12.5, -18.9, 90)),
-    "v2": ((32.5, 8.6, -90), (33.5, 0.8, -90), (31.5, -6.5, -90), (36.0, 10.0, -90), (40.5, 9.6, -90), (35.5, -6.6, -90)),
-    "a2": ((69.0, -9.0, 0), (69.0, -15.5, 0), (73.5, -14.0, 0), (78.0, -16.0, 0), (77.5, -10.5, 0), (71.5, -12.0, 0)),
-}
-for group, places in SPAWNS.items():
-    for k, (x, y, yaw) in enumerate(places):
-        marker("Spawns", f"{group}_{'abcdefgh'[k]}", x, y, 0.1, yaw)
+# ---- where the two sides come in, and the safe zone round each place (build_delivery.py's ZONES). A spawn is named
+# <v or a><group>_<letter>: v = Ops (delivering), a = Status Quo (stopping them); 0, 1, 2 = warehouse, road, shops.
+# A zone's marker stands in the middle of it and carries its side, its group, its rectangle on the floor
+# (Godot x0, z0, x1, z1) and its gates (pairs of points). ----
+for z in L.ZONES:
+    for k, (x, y, yaw) in enumerate(z["spawns"]):
+        marker("Spawns", f"{z['name']}_{'abcdefgh'[k]}", x, y, 0.1, yaw)
+    x0, y0, x1, y1 = z["rect"]
+    gates = ", ".join("%g, 0, %g" % (px, -py) for gate in z["gates"] for (px, py) in gate)
+    marker("SafeZones", z["name"], (x0 + x1) / 2, (y0 + y1) / 2, 0.0, 0, {
+        "side": str(z["side"]), "group": str(z["group"]), "rect": "Vector4(%g, %g, %g, %g)" % (x0, -y1, x1, -y0),
+        "gates": "PackedVector3Array(%s)" % gates, "tall": "%g" % L.GATE_H})
 
-# ---- pickups, listed by hand: eyewear by both sides' spawns at every stage, three guns and health a stage ----
+# ---- the coffee machines: usable (level.gd knows "Coffee" as a prop), each on its counter ----
+for i, (x, y, z, yaw) in enumerate(L.COFFEE):
+    model(f"Coffee{i}", "coffee_machine", x, y, z, yaw, parent="Props")
+    lsolid(f"Coffee{i}Solid", x, y, z, yaw, (-0.2, -0.25, 0.0), (0.2, 0.23, 0.78))
+
+# ---- pickups, listed by hand. Eyewear: a pair of glasses and a pack of contacts inside each side's spawn area at
+# every stage, and a few between for whoever has lost theirs. Guns: two on the way from each Ops spawn to the work,
+# as many by the ways out of each Status Quo spawn, and more down the middle; health here and there. ----
 for name, (x, y, z) in (
-        # the warehouse and its yard
-        ("glasses_A", (-95.0, 9.3, 0)), ("contacts_A", (-95.0, -9.2, 0)), ("glasses_B", (-51.0, 13.0, 0)), ("contacts_B", (-51.0, -13.0, 0)),
-        ("opiagun_A", (-83.0, -5.6, 0)), ("tonometer_A", (-62.4, 0.0, L.MEZ_Z)), ("astigmatism_A", (-78.5, 14.6, 0)),
+        # the warehouse: Ops come in in its north-west corner
+        ("glasses_A", (-96.0, 11.0, 0)), ("contacts_A", (-91.8, 13.2, 0)),
+        ("opiagun_A", (-95.2, 7.6, 0)), ("astigmatism_A", (-95.4, 3.4, 0)),              # on the way from there to the packing bench
+        ("occluder_A", (-83.0, -5.6, 0)), ("nystag_A", (-78.5, 14.6, 0)), ("tonometer_A", (-62.4, 0.0, L.MEZ_Z)),
         ("health_A", (-70.5, -9.0, 0)), ("health_B", (-91.5, -13.4, 0)), ("eyedrops_A", (-68.5, 13.2, 0)),
-        # the road
-        ("glasses_C", (-57.2, 4.4, 0)), ("contacts_C", (-52.6, -5.2, 0)), ("glasses_D", (-8.8, 14.4, 0)), ("contacts_D", (-19.8, -14.4, 0)),
-        ("gatling_A", (0.0, 5.0, L.BRIDGE_Z)), ("dilator_A", (-26.0, 8.2, 0)), ("ishihara_A", (6.5, -8.6, 0)),
+        # the yard: Ops' second place is its north-west corner; Status Quo's first is the lane beyond the fence
+        ("glasses_C", (-52.0, 15.4, 0)), ("contacts_C", (-58.6, 15.4, 0)), ("tonometer_B", (-49.2, 12.2, 0)),
+        ("glasses_G", (-57.2, 4.4, 0)), ("contacts_G", (-52.6, -5.2, 0)),
+        ("glasses_B", (-29.8, -19.6, 0)), ("contacts_B", (-36.8, -18.2, 0)), ("flipper_A", (-41.5, -15.0, 0)), ("dilator_B", (-19.8, -15.2, 0)),
+        # the road: Status Quo's second place is the lane behind the south side, by the alley to the forecourt
+        ("glasses_D", (9.4, -18.3, 0)), ("contacts_D", (19.3, -18.3, 0)), ("opiagun_B", (15.2, -14.2, 0)), ("compliance_A", (3.0, -10.6, 0)),
+        ("gatling_A", (0.0, 5.0, L.BRIDGE_Z)), ("dilator_A", (-26.0, 8.2, 0)), ("ishihara_A", (6.5, -8.6, 0)), ("contacts_H", (-8.8, 14.4, 0)),
         ("health_C", (-31.5, -7.4, 0)), ("health_D", (14.5, 10.4, 0)), ("eyedrops_B", (24.0, -10.4, 0)),
-        # the retail park
-        ("glasses_E", (34.5, 13.0, 0)), ("contacts_E", (33.6, -8.0, 0)), ("glasses_F", (71.5, -16.0, 0)), ("contacts_F", (83.5, -9.6, 0)),
+        # the retail park: Ops' third place is the lane behind the last building north of the road; Status Quo's is
+        # the mall's service corridor
+        ("glasses_E", (20.4, 19.6, 0)), ("contacts_E", (28.4, 18.3, 0)), ("nystag_B", (34.0, 15.0, 0)), ("flipper_B", (43.5, 7.5, 0)),
+        ("glasses_F", (53.6, -17.4, 0)), ("contacts_F", (62.6, -18.6, 0)), ("occluder_B", (65.2, -13.5, 0)), ("desiccator_A", (75.0, -13.0, 0)),
+        ("glasses_H", (71.5, -16.0, 0)), ("contacts_I", (34.5, 13.0, 0)),
         ("cannon_A", (67.5, 0.0, L.GAL_Z)), ("kerato_A", (64.5, 13.6, 0)), ("macular_A", (78.4, 17.2, 0)),
-        ("health_E", (45.6, -3.4, 0)), ("health_F", (90.4, 1.6, 0)), ("eyedrops_C", (59.5, -17.9, 0))):
+        ("health_E", (45.6, -3.4, 0)), ("health_F", (90.4, 1.6, 0)), ("eyedrops_C", (66.2, -15.2, 0))):
     marker("Pickups", name, x, y, z)
+marker("Places", "clarity", -8.8, 15.6, 0.0)                 # where the 20/10 prize stands: the alley north of the road, half way
 
 # Stations face along their -Z. Yaw 0 looks north; 180 looks south.
 IX, IY = L.INSTALL

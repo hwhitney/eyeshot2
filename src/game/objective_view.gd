@@ -277,7 +277,10 @@ func _make_cart() -> Node3D:
 	body.add_child(shape)
 	root.add_child(body)
 	var mats: Array = []
-	_make_ring(Objectives.JACK_BLOCK, Net.TEAM_COLORS[0], root, mats)
+	var zone := Node3D.new()          # the ring: about the crate, or (see _process) about the truck on the road
+	zone.name = "Zone"
+	root.add_child(zone)
+	_make_ring(Objectives.JACK_BLOCK, Net.TEAM_COLORS[0], zone, mats)
 	root.set_meta("mats", mats)
 	var shaft := _pillar(Net.TEAM_COLORS[0], root, 9.0, 0.09)
 	shaft.position.y += 2.6
@@ -372,7 +375,7 @@ func _process(delta: float) -> void:
 				if full:
 					_routes = game.level.payload_route()
 					for i in game.stations.size():
-						if (game.stations[i]["xform"] as Transform3D).origin.distance_to((game.level.payload_install() as Transform3D).origin) < 1.0:
+						if _is_a_pitch((game.stations[i]["xform"] as Transform3D).origin):
 							_install = game.stations[i].get("node")
 							_install_index = i
 			if not full:
@@ -454,13 +457,17 @@ func _process(delta: float) -> void:
 				cargo.position.y = move_toward(cargo.position.y, 0.16 if jack.visible else 0.0, delta * 0.25)
 				# unpacking: the lid goes, then the four sides fall away, and the kiosk stands there
 				var open := float(st["unpack"]) if stage == Objectives.UNPACK else (1.0 if stage > Objectives.UNPACK or unpacked else 0.0)
+				# Status Quo boxing it back up: the panels come back and go up in the order they came down.
+				var packing: bool = stage == Objectives.TEST and float(st.get("pack", 0.0)) > 0.005
+				if packing:
+					open = 1.0 - float(st["pack"])
 				var crate: Node3D = cargo.get_node_or_null("Crate")
 				if crate != null:
 					var parts := ["Lid", "PanelN", "PanelE", "PanelS", "PanelW"]
 					# The lid and three sides come down onto the floor; the back one only leans, as there is
 					# usually a wall behind. Once it is all off, the packing is cleared away.
 					var falls := [Vector3(-1.9, 0, 0), Vector3(-1.5, 0, 0), Vector3(0, 0, -1.5), Vector3(0.1, 0, 0), Vector3(0, 0, 1.5)]
-					var cleared := stage >= Objectives.TEST or unpacked
+					var cleared := (stage >= Objectives.TEST or unpacked) and not packing
 					for i in parts.size():
 						var part: Node3D = crate.find_child(parts[i], true, false)
 						if part == null:
@@ -471,7 +478,7 @@ func _process(delta: float) -> void:
 						part.visible = not cleared
 					var pallet: Node3D = crate.find_child("Pallet", true, false)
 					if pallet != null:
-						pallet.visible = stage < Objectives.TEST
+						pallet.visible = stage < Objectives.TEST or packing
 				if is_instance_valid(_install):
 					_install.visible = open > 0.3
 					# Standing at its pitch; or, being moved to another, riding on the pallet.
@@ -484,6 +491,13 @@ func _process(delta: float) -> void:
 				_cart.global_position = Objectives.along(line, _m_show)
 				_cart.rotation.y = lerp_angle(_cart.rotation.y, Objectives.heading(line, _m_show), minf(1.0, delta * 5.0))
 			_drive(me, stage, delta)
+			# On the road the ring is the truck's zone: on the ground about its middle, and as wide as it is.
+			var ring: Node3D = _cart.get_node_or_null("Zone")
+			if ring != null:
+				var road: bool = full and stage == Objectives.DRIVE
+				var wide := Objectives.TRUCK_BLOCK / Objectives.JACK_BLOCK if road else 1.0
+				ring.scale = Vector3(wide, 1.0, wide)
+				ring.global_position = game.level.payload_truck().global_transform * Objectives.TRUCK_ZONE if road else _cart.global_position
 			var blocked := int(st["block"]) > 0
 			var hauled := int(st["hauler"]) != 0 or float(st["speed"]) > 0.05
 			_tint(_cart.get_meta("mats"), Net.TEAM_COLORS[1] if blocked else (Net.TEAM_COLORS[0] if hauled else NEUTRAL))
@@ -492,7 +506,12 @@ func _process(delta: float) -> void:
 			if int(st["hauler"]) == me and game.local_player != null and stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 				# The same jack as the loose ones, with the kiosk on its forks: far slower, heavier to get
 				# going, and it keeps rolling when you let off.
-				game.local_player.vehicle_top = 4.4
+				# Never faster than the load can follow: the nearer the end of the handle's reach, the
+				# more the puller is held to the crate's own pace, so they cannot walk away from it.
+				var gap := Vector2(game.local_player.global_position.x - cart.x, game.local_player.global_position.z - cart.z).length()
+				var top := 2.6 * Objectives.crew_mult(int(st.get("crew", 1)))      # more hands in the ring, the faster it may go
+				var pace := top if gap < 1.7 else clampf(float(st["speed"]) * 0.85, 0.35, top)
+				game.local_player.vehicle_top = pace * 1.28          # player.gd takes the load back off
 				game.local_player.vehicle_load = 1.0
 			elif _my_jack() >= 0 and game.local_player != null:
 				game.local_player.vehicle_top = 16.0               # the first game's jack: momentum, coasting, wide corners
@@ -566,9 +585,15 @@ func hud_text() -> String:
 			var word: String = Objectives.STAGE_NAMES[stage] if st.get("full", false) else "DELIVER THE KIOSK"
 			var doing := ""
 			if float(st["speed"]) < -0.05:
-				doing = "ORANGE IS PUSHING IT BACK"
+				doing = "STATUS QUO IS PUSHING IT BACK"
+			elif int(st.get("packer", 0)) != 0 and stage in [Objectives.UNPACK, Objectives.TEST]:
+				var boxed := int((float(st.get("pack", 0.0)) if stage == Objectives.TEST else 1.0 - float(st["unpack"])) * 100.0)
+				if side == 0:
+					doing = "STATUS QUO IS PACKING IT BACK UP  %d%%: get to the kiosk" % boxed
+				else:
+					doing = "%s packing it back up  %d%%: keep Ops away from it" % ["YOU are" if int(st["packer"]) == me else "Status Quo is", boxed]
 			elif int(st["block"]) > 0:
-				doing = "BLOCKED: orange is %s" % ("in the road" if stage == Objectives.DRIVE else "on it")
+				doing = "BLOCKED: Status Quo is %s" % ("in the road" if stage == Objectives.DRIVE else "on it")
 			elif stage == Objectives.DRIVE:
 				var driver := int(st["hauler"])
 				doing = "nobody is driving the truck" if driver == 0 else ("YOU are driving" if driver == me else "%s is driving" % (str(Net.players[driver]["name"]) if Net.players.has(driver) else "someone"))
@@ -593,16 +618,19 @@ func hud_text() -> String:
 				else:
 					doing = "nobody has the pallet jack" if who == 0 else ("YOU are pulling it" if who == me else "%s is pulling it" % (str(Net.players[who]["name"]) if Net.players.has(who) else "someone"))
 			elif stage == Objectives.DRIVE:
-				doing = "rolling" if float(st["speed"]) > 0.05 else "waiting for violet to walk with it"
+				doing = "rolling" if float(st["speed"]) > 0.05 else "waiting for Ops to walk with it"
 			elif stage == Objectives.UNPACK:
 				doing = "%d%% unpacked" % int(float(st["unpack"]) * 100.0)
 			elif stage == Objectives.TEST:
 				if side != 0:
-					doing = "keep them off the kiosk"
+					doing = "clear Ops off the kiosk and pack it back up"
 				elif st.get("sticker", Vector3.INF) == Vector3.INF:
 					doing = "put the floor sticker down, a metre in front of the screen"
 				else:
 					doing = "stand on the sticker and run the test"
+			# How many are on the point moving it (two or more make it go faster, either way).
+			if int(st.get("crew", 0)) >= 2:
+				doing += "  x%d" % mini(int(st["crew"]), Objectives.CREW_MULT.size() - 1)
 			return "KIOSK RUN  %d%%  ·  %s\n%s" % [int(float(st["prog"]) * 100.0), word, doing]
 		"stations":
 			var owners: Array = st["owners"]
@@ -642,27 +670,177 @@ func is_install(index: int) -> bool:
 
 
 var _sticker_node: MeshInstance3D
+var _sticker_guide: Node3D             # the laser mark the kiosk throws on the floor for it
+var _sticker_ghost: MeshInstance3D     # the sticker in hand, shown where it would go down
+var _sticker_laser: ShaderMaterial
+var _sticker_bloom: ShaderMaterial
+var _sticker_ghost_mat: StandardMaterial3D
+var _sticker_glow: OmniLight3D
+var _sticker_aim := Vector3.INF        # the point on the floor the local player is aiming at
+var _sticker_good := false             # and whether the sticker may go down there
+const STICKER_R := 0.245
+const FloorLaser := preload("res://art/shaders/floor_laser.gdshader")
+const LASER_SEEK := Color(1.0, 0.13, 0.10)
+const LASER_GOOD := Color(0.20, 1.0, 0.42)
+
+
+func _sticker_disc() -> CylinderMesh:
+	var disc := CylinderMesh.new()
+	disc.top_radius = STICKER_R - 0.005
+	disc.bottom_radius = STICKER_R
+	disc.height = 0.004
+	disc.radial_segments = 48
+	return disc
+
 
 ## The "stand here" sticker: a disc of violet vinyl on the floor.
 func _show_sticker() -> void:
 	var at: Vector3 = st.get("sticker", Vector3.INF)
+	_show_sticker_guide(at == Vector3.INF)
 	if at == Vector3.INF:
 		if is_instance_valid(_sticker_node):
 			_sticker_node.visible = false
 		return
 	if not is_instance_valid(_sticker_node):
 		_sticker_node = MeshInstance3D.new()
-		var disc := CylinderMesh.new()
-		disc.top_radius = 0.24
-		disc.bottom_radius = 0.245
-		disc.height = 0.004
-		disc.radial_segments = 48
-		_sticker_node.mesh = disc
+		_sticker_node.mesh = _sticker_disc()
 		_sticker_node.material_override = ToonKit.make({"albedo": Color("6a52e8"), "gloss": 55.0, "glint_strength": 0.5})
 		_sticker_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(_sticker_node)
 	_sticker_node.visible = true
 	_sticker_node.global_position = at + Vector3(0, 0.004, 0)
+
+
+## Until the sticker is down, Ops see where it belongs: the kiosk throws a laser mark on the floor,
+## a ring with cross lines, centred Objectives.STICKER_OUT in front of the screen. The ring is drawn
+## STICKER_TOL bigger than the sticker, so "inside the ring" is exactly "near enough". The sticker in
+## hand is shown where the local player is aiming on the floor; ring and sticker go green when it
+## would be accepted there.
+func _show_sticker_guide(wanted: bool) -> void:
+	var on: bool = wanted and int(st.get("stage", -1)) == Objectives.TEST and Net.team_of(multiplayer.get_unique_id()) == 0 \
+			and is_instance_valid(_install) and _install.visible and game.local_player != null
+	if not on:
+		if is_instance_valid(_sticker_guide):
+			_sticker_guide.visible = false
+			_sticker_ghost.visible = false
+		_sticker_aim = Vector3.INF
+		_sticker_good = false
+		return
+	if not is_instance_valid(_sticker_guide):
+		_build_sticker_guide()
+	var home: Transform3D = _install.global_transform
+	_sticker_guide.visible = true
+	_sticker_guide.global_transform = Transform3D(home.basis.orthonormalized(), home * Vector3(0.0, 0.0, -Objectives.STICKER_OUT) + Vector3(0, 0.007, 0))
+	# Where the look meets the floor, if that is within reach.
+	var camera: Camera3D = game.local_player.camera
+	var eye: Vector3 = camera.global_position
+	var look: Vector3 = -camera.global_transform.basis.z
+	_sticker_aim = Vector3.INF
+	if game.alive and look.y < -0.05:
+		var hit: Vector3 = eye + look * ((home.origin.y - eye.y) / look.y)
+		var feet: Vector3 = game.local_player.global_position
+		if Vector2(hit.x - feet.x, hit.z - feet.z).length() <= Objectives.STICKER_REACH and feet.distance_to(home.origin) < 6.0:
+			_sticker_aim = hit
+	_sticker_good = false
+	if _sticker_aim != Vector3.INF:
+		var local: Vector3 = home.affine_inverse() * _sticker_aim
+		_sticker_good = Objectives.sticker_fault(Vector2(local.x, -local.z)) == ""
+		_sticker_ghost.global_position = _sticker_aim + Vector3(0, 0.012, 0)
+	_sticker_ghost.visible = _sticker_aim != Vector3.INF
+	var tint := LASER_GOOD if _sticker_good else LASER_SEEK
+	_sticker_laser.set_shader_parameter("tint", tint)
+	_sticker_bloom.set_shader_parameter("tint", tint)
+	_sticker_glow.light_color = tint
+	_sticker_ghost_mat.albedo_color = Color(0.36, 1.0, 0.56, 0.72) if _sticker_good else Color(0.50, 0.40, 1.0, 0.46)
+	# Test hook: --auto-sticker presses E on it, about once a second (and prints what came of it).
+	if "--auto-sticker" in OS.get_cmdline_user_args() and Engine.get_process_frames() % 60 == 0:
+		var local: Vector3 = home.affine_inverse() * (_sticker_aim if _sticker_aim != Vector3.INF else Vector3.ZERO)
+		print("AUTOTEST sticker (kiosk at %s facing %s) aim %s: %s" % [home.origin.snappedf(0.01), (-home.basis.z).snappedf(0.01), Vector2(local.x, -local.z).snappedf(0.01),Objectives.sticker_fault(Vector2(local.x, -local.z)) if _sticker_aim != Vector3.INF else "no aim"])
+		sticker_use()
+
+
+func _build_sticker_guide() -> void:
+	_sticker_guide = Node3D.new()
+	add_child(_sticker_guide)
+	_sticker_laser = ShaderMaterial.new()
+	_sticker_laser.shader = FloorLaser
+	_sticker_laser.set_shader_parameter("power", 2.4)
+	var bloom := ShaderMaterial.new()          # the soft spill either side of each line
+	bloom.shader = FloorLaser
+	bloom.set_shader_parameter("power", 0.16)
+	var ring_r: float = STICKER_R + Objectives.STICKER_TOL
+	for spec: Array in [[0.007, _sticker_laser], [0.024, bloom]]:
+		var ring := MeshInstance3D.new()
+		var torus := TorusMesh.new()
+		torus.inner_radius = ring_r - float(spec[0])
+		torus.outer_radius = ring_r + float(spec[0])
+		torus.rings = 72
+		torus.ring_segments = 6
+		ring.mesh = torus
+		ring.scale.y = 0.02
+		ring.material_override = spec[1]
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_sticker_guide.add_child(ring)
+		# Cross lines through the mark, broken at the middle, as a laser level throws them.
+		for quarter in 4:
+			var line := MeshInstance3D.new()
+			var box := BoxMesh.new()
+			box.size = Vector3(float(spec[0]) * 2.0, 0.0004, 0.36)
+			line.mesh = box
+			line.material_override = spec[1]
+			line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			line.rotation.y = quarter * PI / 2.0
+			line.position = Vector3(0, 0, -(ring_r + 0.06)).rotated(Vector3.UP, quarter * PI / 2.0)
+			_sticker_guide.add_child(line)
+	var dot := MeshInstance3D.new()
+	var dot_mesh := CylinderMesh.new()
+	dot_mesh.top_radius = 0.012
+	dot_mesh.bottom_radius = 0.012
+	dot_mesh.height = 0.0004
+	dot.mesh = dot_mesh
+	dot.material_override = _sticker_laser
+	_sticker_guide.add_child(dot)
+	_sticker_bloom = bloom
+	# What the laser does to the floor round it: a little coloured light.
+	_sticker_glow = OmniLight3D.new()
+	_sticker_glow.position = Vector3(0, 0.12, 0)
+	_sticker_glow.omni_range = 0.9
+	_sticker_glow.light_energy = 0.22
+	_sticker_glow.shadow_enabled = false
+	_sticker_guide.add_child(_sticker_glow)
+	_sticker_ghost = MeshInstance3D.new()
+	_sticker_ghost.mesh = _sticker_disc()
+	_sticker_ghost_mat = StandardMaterial3D.new()
+	_sticker_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_sticker_ghost_mat.roughness = 0.35
+	_sticker_ghost_mat.emission_enabled = true
+	_sticker_ghost_mat.emission = Color(0.42, 0.33, 0.9)
+	_sticker_ghost_mat.emission_energy_multiplier = 0.25
+	_sticker_ghost.material_override = _sticker_ghost_mat
+	_sticker_ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_sticker_ghost)
+
+
+## Is E, just now, "put the sticker down"?
+func placing_sticker() -> bool:
+	return is_instance_valid(_sticker_guide) and _sticker_guide.visible and use_prompt().contains("FLOOR STICKER")
+
+
+## E while placing: down it goes if it is on the mark; if not, the HUD says which way it is out.
+func sticker_use() -> void:
+	if _sticker_aim == Vector3.INF or not is_instance_valid(_install):
+		game.hud.show_notice("AIM AT THE FLOOR IN FRONT OF THE SCREEN")
+		return
+	var local: Vector3 = _install.global_transform.affine_inverse() * _sticker_aim
+	var fault: String = Objectives.sticker_fault(Vector2(local.x, -local.z))
+	if fault != "":
+		game.hud.show_notice(fault)
+		Sfx.play(&"exam_fail", Vector3.INF, -10.0)
+		return
+	if game.server != null:
+		game.server.objectives.place_sticker(1, _sticker_aim)
+	else:
+		game._obj_sticker_request.rpc_id(1, _sticker_aim)
 
 
 ## The truck on the road. Whoever is at the wheel sits in the cab and goes with it; anyone standing
@@ -804,13 +982,16 @@ func use_prompt() -> String:
 	if _my_jack() >= 0:
 		return "STEP OFF THE PALLET JACK" + ("   (or ride it up to the crate)" if Net.team_of(me) == 0 else "")
 	if stage == Objectives.TEST and Net.team_of(me) == 0 and st.get("sticker", Vector3.INF) == Vector3.INF and is_instance_valid(_install) and near < 4.0:
-		var local: Vector3 = _install.global_transform.affine_inverse() * game.local_player.global_position
-		var ok: bool = absf(local.x) <= Objectives.STICKER_SIDE and -local.z >= Objectives.STICKER_NEAR and -local.z <= Objectives.STICKER_FAR
-		return "PUT THE FLOOR STICKER DOWN HERE" if ok else "STICKER: stand in front of the screen"
+		return "PUT THE FLOOR STICKER DOWN" if _sticker_good else "FLOOR STICKER: aim it inside the laser ring in front of the screen"
 	var free := _free_jack()
 	var loose := ""
 	if float(free[1]) < Objectives.JACK_GRAB:
 		loose = "RIDE THIS PALLET JACK" if _team_jacks(Net.team_of(me)) < Objectives.JACK_HOLD_MAX else ""
+	if Net.team_of(me) != 0 and (stage == Objectives.TEST or (stage == Objectives.UNPACK and float(st["unpack"]) > 0.0)) and near < Objectives.UNPACK_REACH:
+		if int(st.get("packer", 0)) == me:
+			return "STOP PACKING IT UP"
+		if int(st.get("packer", 0)) == 0:
+			return "PACK IT BACK UP   (stay beside it, with no Ops near)"
 	if Net.team_of(me) != 0:
 		if hauling and has_jack and int(st.get("docked", -2)) >= 0 and int(st["hauler"]) == 0 and near < Objectives.JACK_GRAB:
 			return "PULL THE PALLET JACK OUT FROM UNDER IT"
@@ -824,7 +1005,7 @@ func use_prompt() -> String:
 			return "DRIVE THE TRUCK"
 	if stage in [Objectives.HAUL_1, Objectives.HAUL_2]:
 		if int(st["hauler"]) == me:
-			return "LET GO OF THE PALLET JACK" + ("   (get behind it and push it onto the lift)" if st.get("push", false) else "   ·   hold ALT to go slower")
+			return "LET GO" + ("   (get behind it and push it onto the lift)" if st.get("push", false) else "   ·   ALT: slower")
 		if int(st["hauler"]) == 0 and near < Objectives.JACK_GRAB:
 			return "TAKE THE PALLET JACK   (walk the marked route and it follows)"
 	elif stage == Objectives.UNPACK:
@@ -888,6 +1069,18 @@ func pitch_marks() -> Array:
 		_choice_told = true
 		game.hud.show_notice("YOUR CHOICE: pull it to whichever pitch you like   (%d open)" % marks.size())
 	return marks
+
+
+## The delivered kiosk's station stands at one of the level's pitches (the host's copy may already have
+## been moved to the one chosen), so it is found at any of them.
+func _is_a_pitch(at: Vector3) -> bool:
+	if at.distance_to((game.level.payload_install() as Transform3D).origin) < 1.0:
+		return true
+	if game.level.has_method(&"payload_installs"):
+		for home: Transform3D in game.level.payload_installs():
+			if at.distance_to(home.origin) < 1.0:
+				return true
+	return false
 
 
 func _pitch_ways() -> Array:

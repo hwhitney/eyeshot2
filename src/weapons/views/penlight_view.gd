@@ -132,6 +132,6 @@ func animate(delta: float) -> void:
 			hand_at = REST_AT.lerp(fist, reach)
 			grip_dir = _rest_axis.slerp((tip - fist).normalized(), reach)
 	var flash := reach * reach
-	_tip_light.light_energy = 0.25 + 0.5 * flash
-	_beam.set_shader_parameter("strength", 0.75 + 0.9 * flash)
-	_glow.set_shader_parameter("emission_energy", 2.6 + 9.0 * flash)
+	_tip_light.light_energy = 0.18 + 0.3 * flash
+	_beam.set_shader_parameter("strength", 0.32 + 0.45 * flash)
+	_glow.set_shader_parameter("emission_energy", 2.2 + 4.0 * flash)

@@ -17,8 +17,9 @@ const NO_SIGNAL_BLUE := Color(0.02, 0.07, 0.95)
 const NO_SIGNAL_LIGHT := Color(0.16, 0.30, 1.0)
 const WORK_LIGHT := 0.4          ## the work light's energy with the door fully open
 
-## Letter height in metres for each Snellen line, largest first.
-const LINE_HEIGHTS: Array[float] = [0.072, 0.054, 0.032, 0.018]
+## Letter height in metres for each Snellen line, largest first. A line is four letters side by side
+## in the scanner's little window, so the top line is as big as four of them fit; the last is as it was.
+const LINE_HEIGHTS: Array[float] = [0.040, 0.032, 0.025, 0.018]
 const LINE_NAMES: Array[String] = ["100/20", "80/20", "40/20", "20/20"]
 const INK := Color(0.05, 0.05, 0.07)
 
@@ -41,12 +42,37 @@ var _scan_left := 0.0
 var _scan_s := 0.0
 var _scan_rx: Array = []
 var _clock := 0.0
-var _slow: Node3D                 # the "internet too slow" picture
+var _slow: Node3D                 # the "internet too slow" service screen
 var _slow_bars: Array[MeshInstance3D] = []
+var _slow_title: Label3D
 var _slow_text: Label3D
+var _slow_dbm: Label3D
+var _slow_quality: Label3D
+var _slow_foot: Label3D
+var _slow_button: Node3D
 var _slow_step := 0
-var _aerial: Node3D               # the aerial on top that gets turned toward the signal
-var _aerial_yaw := 0.0
+var _slow_needles: Array[Node3D] = []
+var _slow_needle_mats: Array[StandardMaterial3D] = []
+var _slow_holds: Array[MeshInstance3D] = []
+var _slow_states: Array[Label3D] = []
+var _slow_hold_left: Array[float] = []
+var _slow_names: Array[Label3D] = []
+## The two antenna prongs on the roof (kiosk.glb's Antenna1, on the left of someone facing the screen,
+## and Antenna2). Each tilts sideways on its knuckle: degrees, + is outward, ANTENNA_MIN..ANTENNA_MAX.
+var _prongs: Array[Node3D] = []
+var _prong_deg: Array[float] = [0.0, 0.0]        # where each is drawn now
+var _prong_want: Array[float] = [0.0, 0.0]       # where the server says it is
+var _ant_dbm := -96.0
+var _ant_hold := 0.0
+var _ant_prong := -1              # the one being adjusted; -1 nobody is at it
+var _ant_locked := 0              # bit per prong
+const ANTENNA_MIN := -20.0
+const ANTENNA_MAX := 65.0
+const SERVICE_INK := Color(0.82, 0.86, 0.95)
+const SERVICE_DIM := Color(0.42, 0.47, 0.60)
+const SERVICE_WARN := Color(1.0, 0.72, 0.30)
+const SERVICE_GOOD := Color(0.42, 1.0, 0.62)
+const SERVICE_BAD := Color(1.0, 0.36, 0.30)
 var _signal_ok := true            # false: the screen is blue, whatever the exam asks it to show
 var _tint_wanted := Color("7b3cff")
 var _door_open := false
@@ -79,6 +105,12 @@ func _ready() -> void:
 	_screen_mat.shader = ScreenShader
 	mats["screen"] = _screen_mat
 	ToonKit.dress(model, mats)
+	# The prongs stand on the roof whichever body is on show (shut, or open for service), so they
+	# come out from under the shut one and hang on the kiosk itself.
+	for i in 2:
+		var prong: Node3D = model.find_child("Antenna%d" % (i + 1), true, false)
+		prong.reparent(self)
+		_prongs.append(prong)
 
 	# Everything on the screen is parented to it, so it leans with the face module.
 	var screen: Node3D = model.find_child("Screen", true, false)
@@ -132,6 +164,18 @@ func _ready() -> void:
 				_door_open = true
 				_door_t = 1.0
 				_pose_door()
+		# --kiosk-chart=N: line N (1..4) of the letter chart.
+		if arg.begins_with("--kiosk-chart="):
+			show_line(["TCZL", "FPNO", "ELCT", "ZNFP"][clampi(int(arg.get_slice("=", 1)) - 1, 0, 3)], clampi(int(arg.get_slice("=", 1)) - 1, 0, 3), 1)
+		# --kiosk-net=slow | adjust | two | done: the slow-internet service screen at each stage.
+		if arg.begins_with("--kiosk-net="):
+			var stage := arg.get_slice("=", 1)
+			set_net(2 if stage == "done" else 1)
+			match stage:
+				"slow": set_antennas(0.0, 0.0, -93.6, 0.0, -1, 0)
+				"adjust": set_antennas(34.0, 0.0, -79.2, 0.55, 0, 0)
+				"two": set_antennas(41.0, 22.0, -66.3, 0.0, 1, 1)
+				"done": set_antennas(41.0, 52.0, -57.4, 0.0, -1, 3)
 
 
 ## The open machine: instanced once, hidden until the door moves.
@@ -200,53 +244,198 @@ func _build_no_signal(screen: Node3D) -> void:
 	_no_signal.add_child(_text("HDMI 1", 0.018, Vector3(0, 0.002, 0), Color(0.85, 0.88, 1.0)))
 
 
-## The other known fault: the internet is too slow to run a test. The screen says so, with one bar of
-## four; turning the aerial on top finds a second bar, and low data mode makes that enough.
+## The other known fault: the internet is too slow to run a test. The screen becomes the kiosk's
+## network service page: a signal meter (bars and a live dBm figure) and the two antennas on the roof,
+## drawn as they stand. Each is tilted until the signal is strong and held there to lock; with both
+## locked, low data mode makes that enough.
 func _build_slow(screen: Node3D) -> void:
 	_slow = Node3D.new()
 	_slow.position.z = -0.0065
 	_slow.rotation.y = PI
 	_slow.visible = false
 	screen.add_child(_slow)
-	_slow.add_child(_text("CONNECTING…", 0.026, Vector3(0, 0.17, 0), Color.WHITE))
-	for i in 4:
+	# The page: near-black blue over the whole glass, a header strip, and two inset cards.
+	_slow.add_child(_plate(Vector2(0.34, 0.60), Vector3(0, 0, -0.0016), Color(0.035, 0.045, 0.085)))
+	_slow.add_child(_plate(Vector2(0.34, 0.058), Vector3(0, 0.271, -0.0012), Color(0.075, 0.09, 0.16)))
+	_slow.add_child(_plate(Vector2(0.34, 0.0022), Vector3(0, 0.2415, -0.0010), Color(0.36, 0.30, 0.95)))
+	var brand := _text("eyebot", 0.024, Vector3(-0.152, 0.272, 0), Color.WHITE)
+	_left(brand)
+	_slow.add_child(brand)
+	var page := _text("SERVICE  /  NETWORK", 0.0105, Vector3(0.152, 0.270, 0), SERVICE_DIM)
+	_right(page)
+	_slow.add_child(page)
+	_slow_title = _text("", 0.0235, Vector3(0, 0.203, 0), SERVICE_WARN)
+	_slow.add_child(_slow_title)
+	_slow_text = _text("", 0.0125, Vector3(0, 0.170, 0), SERVICE_INK)
+	_slow.add_child(_slow_text)
+
+	# Card one: the meter.
+	_card(Vector2(0.30, 0.118), Vector3(0, 0.085, 0))
+	var head := _text("SIGNAL", 0.0095, Vector3(-0.136, 0.130, 0), SERVICE_DIM)
+	_left(head)
+	_slow.add_child(head)
+	for i in 5:
 		var bar := MeshInstance3D.new()
 		var mesh := BoxMesh.new()
-		mesh.size = Vector3(0.022, 0.02 + 0.018 * i, 0.002)
+		mesh.size = Vector3(0.017, 0.016 + 0.0135 * i, 0.0012)
 		bar.mesh = mesh
-		bar.position = Vector3(-0.048 + 0.032 * i, 0.05 + 0.009 * i, 0.001)
-		bar.material_override = _flat(Color(1, 1, 1), 0.25)
+		bar.position = Vector3(-0.122 + 0.024 * i, 0.040 + mesh.size.y * 0.5, 0.0)
+		bar.material_override = _flat(Color(0.16, 0.19, 0.30), 1.0)
 		_slow.add_child(bar)
 		_slow_bars.append(bar)
-	_slow_text = _text("", 0.02, Vector3(0, -0.07, 0), Color(1.0, 0.86, 0.5))
-	_slow.add_child(_slow_text)
-	# A stub aerial with a paddle, on the roof between the two fixed ones: the part a hand can turn.
-	_aerial = Node3D.new()
-	_aerial.position = Vector3(0.0, 2.40, 0.16)
-	add_child(_aerial)
-	for spec: Array in [[Vector3(0.018, 0.30, 0.018), Vector3(0, 0.15, 0)], [Vector3(0.16, 0.05, 0.012), Vector3(0.05, 0.31, 0)]]:
-		var part := MeshInstance3D.new()
-		var box := BoxMesh.new()
-		box.size = spec[0]
-		part.mesh = box
-		part.position = spec[1]
-		part.material_override = ToonKit.make({"albedo": Color("191b22"), "gloss": 40.0})
-		_aerial.add_child(part)
+	_slow_dbm = _text("-96", 0.050, Vector3(0.096, 0.090, 0), Color.WHITE)
+	_right(_slow_dbm)
+	_slow.add_child(_slow_dbm)
+	var unit := _text("dBm", 0.0125, Vector3(0.104, 0.076, 0), SERVICE_DIM)
+	_left(unit)
+	_slow.add_child(unit)
+	_slow_quality = _text("", 0.0105, Vector3(0.136, 0.130, 0), SERVICE_BAD)
+	_right(_slow_quality)
+	_slow.add_child(_slow_quality)
+
+	# Card two: the antennas as they stand, a dial behind each, and its lock bar.
+	_card(Vector2(0.30, 0.215), Vector3(0, -0.095, 0))
+	var head2 := _text("ANTENNAS", 0.0095, Vector3(-0.136, -0.003, 0), SERVICE_DIM)
+	_left(head2)
+	_slow.add_child(head2)
+	for i in 2:
+		var side := -1.0 if i == 0 else 1.0           # antenna 1 is on the reader's left, as on the roof
+		var foot := Vector3(0.062 * side, -0.142, 0.0)
+		# The dial: a tick every five degrees over the travel, longer every fifteen.
+		var deg := ANTENNA_MIN
+		while deg <= ANTENNA_MAX + 0.1:
+			var long_tick := is_zero_approx(fmod(absf(deg), 15.0))
+			var tick := _plate(Vector2(0.0016, 0.009 if long_tick else 0.005), Vector3.ZERO, SERVICE_DIM if long_tick else Color(0.22, 0.26, 0.38))
+			var turn := deg_to_rad(deg) * -side
+			tick.position = foot + Vector3(-sin(turn), cos(turn), 0.0) * 0.094
+			tick.rotation.z = turn
+			_slow.add_child(tick)
+			deg += 5.0
+		_slow.add_child(_plate(Vector2(0.034, 0.010), foot + Vector3(0, -0.008, 0.0002), Color(0.20, 0.23, 0.34)))   # its collar
+		var needle := Node3D.new()
+		needle.position = foot + Vector3(0, 0, 0.0006)
+		_slow.add_child(needle)
+		var mat := _flat(SERVICE_DIM, 1.0)
+		var rod := _plate(Vector2(0.0075, 0.076), Vector3(0, 0.038, 0), Color.WHITE)
+		rod.material_override = mat
+		needle.add_child(rod)
+		var tip := _plate(Vector2(0.0115, 0.012), Vector3(0, 0.080, 0), Color.WHITE)
+		tip.material_override = mat
+		needle.add_child(tip)
+		var hub := _blob(Vector3(0.0075, 0.0075, 0.001), Vector3.ZERO, Color.WHITE)
+		hub.material_override = mat
+		needle.add_child(hub)
+		_slow_needles.append(needle)
+		_slow_needle_mats.append(mat)
+		var name := _text("ANT %d" % (i + 1), 0.0115, foot + Vector3(-0.022 , -0.026, 0), SERVICE_INK)
+		_slow.add_child(name)
+		_slow_names.append(name)
+		var state := _text("", 0.0105, foot + Vector3(0.026, -0.026, 0), SERVICE_DIM)
+		_slow.add_child(state)
+		_slow_states.append(state)
+		_slow.add_child(_plate(Vector2(0.104, 0.0065), foot + Vector3(0, -0.044, 0), Color(0.16, 0.19, 0.30)))
+		var hold := _plate(Vector2(0.104, 0.0065), foot + Vector3(-0.052, -0.044, 0.0004), SERVICE_GOOD)
+		(hold.mesh as BoxMesh).size.x = 1.0          # scaled along x from its left end: see _show_antennas
+		_slow_hold_left.append(hold.position.x)
+		_slow.add_child(hold)
+		_slow_holds.append(hold)
+
+	_slow_foot = _text("", 0.0095, Vector3(0, -0.262, 0), SERVICE_DIM)
+	_slow.add_child(_slow_foot)
+	_slow_button = Node3D.new()
+	_slow.add_child(_slow_button)
+	_slow_button.add_child(_plate(Vector2(0.236, 0.050), Vector3(0, -0.252, -0.0004), Color(0.10, 0.30, 0.18)))
+	_slow_button.add_child(_frame(Vector2(0.24, 0.054), Vector3(0, -0.252, 0), SERVICE_GOOD))
+	_slow_button.add_child(_text("LOW DATA MODE", 0.0165, Vector3(0, -0.252, 0), Color.WHITE))
+	_show_antennas()
 
 
-## 0: fine. 1: too slow (one bar). 2: aerial turned (two bars): low data mode will do.
+## A flat unlit rectangle on the service screen.
+func _plate(size: Vector2, at: Vector3, color: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(size.x, size.y, 0.0004)
+	mi.mesh = mesh
+	mi.position = at
+	mi.material_override = _flat(color, 1.0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## An inset panel: a lighter edge with a dark fill just inside it.
+func _card(size: Vector2, at: Vector3) -> void:
+	_slow.add_child(_plate(size, at + Vector3(0, 0, -0.0012), Color(0.15, 0.18, 0.31)))
+	_slow.add_child(_plate(size - Vector2(0.003, 0.003), at + Vector3(0, 0, -0.0008), Color(0.055, 0.068, 0.125)))
+
+
+## Label3D puts the left (or right) end of an aligned line on its own position.
+func _left(label: Label3D) -> void:
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+
+func _right(label: Label3D) -> void:
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+
+
+## 0: fine. 1: too slow: the antennas want adjusting. 2: both locked: low data mode will do.
 func set_net(step: int) -> void:
 	_slow_step = step
 	_slow.visible = step > 0
 	if _signal_ok:
 		_face.visible = step == 0
-	for i in _slow_bars.size():
-		(_slow_bars[i].material_override as StandardMaterial3D).albedo_color = Color(1, 1, 1) if i < step else Color(0.3, 0.26, 0.4)
-	_slow_text.text = "INTERNET TOO SLOW\nadjust the antenna" if step == 1 else "SIGNAL IMPROVED\nswitch to LOW DATA MODE"
+	if step != 1:
+		_ant_prong = -1
+		_ant_hold = 0.0
+	_show_antennas()
 	if step > 0:
-		_light.light_color = Color(1.0, 0.7, 0.25)
+		_light.light_color = Color(1.0, 0.7, 0.25) if step == 1 else Color(0.5, 1.0, 0.7)
 	else:
 		show_attract()
+
+
+## The antennas as the server has them: each prong's tilt in degrees (+ outward), the signal in dBm,
+## how far the one being adjusted is toward locking (0..1), which one that is (-1: nobody is at it),
+## and a bit for each that is locked. The prongs on the roof swing to match, for everyone.
+func set_antennas(deg_1: float, deg_2: float, dbm: float, hold: float, prong: int, locked: int) -> void:
+	_prong_want[0] = clampf(deg_1, ANTENNA_MIN, ANTENNA_MAX)
+	_prong_want[1] = clampf(deg_2, ANTENNA_MIN, ANTENNA_MAX)
+	_ant_dbm = dbm
+	_ant_hold = clampf(hold, 0.0, 1.0)
+	_ant_prong = prong
+	_ant_locked = locked
+	_show_antennas()
+
+
+func _show_antennas() -> void:
+	var done := _slow_step == 2
+	_slow_title.text = "SIGNAL IMPROVED" if done else "INTERNET TOO SLOW"
+	_slow_title.modulate = SERVICE_GOOD if done else SERVICE_WARN
+	if done:
+		_slow_text.text = "enough for a test in low data mode"
+	elif _ant_prong >= 0:
+		_slow_text.text = "tilt antenna %d to the strongest signal, and hold it there" % (_ant_prong + 1)
+	else:
+		_slow_text.text = "adjust the antennas on top of the kiosk"
+	_slow_button.visible = done
+	_slow_foot.visible = not done
+	_slow_foot.text = "LINK  LTE-M     UPLINK  %.1f Mb/s     LOW DATA MODE  OFF" % clampf((_ant_dbm + 97.0) * 0.045, 0.1, 2.0)
+	# Five bars, from about -90 dBm (one) to -62 (all five).
+	var lit := clampi(int(floor((_ant_dbm + 97.0) / 7.0)), 0, 5)
+	var tone := SERVICE_BAD if lit <= 1 else (SERVICE_WARN if lit <= 3 else SERVICE_GOOD)
+	for i in _slow_bars.size():
+		(_slow_bars[i].material_override as StandardMaterial3D).albedo_color = tone if i < lit else Color(0.16, 0.19, 0.30)
+	_slow_dbm.text = "%d" % roundi(_ant_dbm)
+	_slow_quality.text = ["NO LINK", "POOR", "WEAK", "FAIR", "GOOD", "STRONG"][lit]
+	_slow_quality.modulate = tone
+	for i in 2:
+		var locked := (_ant_locked & (1 << i)) != 0
+		var active := i == _ant_prong and not done
+		_slow_needle_mats[i].albedo_color = SERVICE_GOOD if locked else (Color.WHITE if active else SERVICE_DIM)
+		_slow_names[i].modulate = Color.WHITE if (active or locked) else SERVICE_DIM
+		_slow_states[i].text = "LOCKED" if locked else ("TILT" if active else "FREE")
+		_slow_states[i].modulate = SERVICE_GOOD if locked else (SERVICE_WARN if active else SERVICE_DIM)
+		_slow_holds[i].scale.x = maxf(0.0001, 0.104 * (1.0 if locked else (_ant_hold if active else 0.0)))
+		_slow_holds[i].position.x = _slow_hold_left[i] + _slow_holds[i].scale.x * 0.5
 
 
 ## false: the display has lost its picture. It stays blue, whatever show_* is called meanwhile, until
@@ -480,7 +669,7 @@ func show_attract() -> void:
 
 ## Shows one Snellen line. `done` letters are already read and are dimmed.
 func show_line(letters: String, line: int, done: int) -> void:
-	# The chart is the same little window in its other mode: no balloon, one letter at a time.
+	# The chart is the same little window in its other mode: no balloon, one line of four letters.
 	_attract.visible = false
 	_message.visible = false
 	_scan.visible = true
@@ -494,7 +683,7 @@ func show_line(letters: String, line: int, done: int) -> void:
 	_disc_mat.albedo_color = Color(1.0, 1.0, 1.0)
 	_screen_mat.set_shader_parameter("chart", 0.0)
 	_tint(Color(0.95, 0.96, 1.0))
-	_chart.text = letters[clampi(done, 0, letters.length() - 1)]
+	_chart.text = " ".join(letters.split(""))
 	_chart.pixel_size = LINE_HEIGHTS[clampi(line, 0, 3)] / 64.0
 	_chart_caption.text = "LINE %d OF 4   %s   %s" % [line + 1, LINE_NAMES[clampi(line, 0, 3)], "●".repeat(done) + "○".repeat(letters.length() - done)]
 
@@ -513,9 +702,14 @@ func show_message(text: String, color: Color) -> void:
 
 
 func _process(delta: float) -> void:
-	_aerial_yaw = lerp_angle(_aerial_yaw, 0.0 if _slow_step == 1 else deg_to_rad(70.0), minf(1.0, delta * 2.5))
-	_aerial.rotation.y = _aerial_yaw
 	_clock += delta
+	# The prongs swing to where the server has them (it sends a dozen or so a second), with a little
+	# give; antenna 1 stands at +X and antenna 2 at -X, and outward is away from the middle for both.
+	for i in 2:
+		_prong_deg[i] = lerpf(_prong_deg[i], _prong_want[i], minf(1.0, delta * 14.0))
+		_prongs[i].rotation.z = deg_to_rad(_prong_deg[i]) * (-1.0 if i == 0 else 1.0)
+		if _slow.visible:
+			_slow_needles[i].rotation.z = deg_to_rad(_prong_deg[i]) * (1.0 if i == 0 else -1.0)
 	var door_target := 1.0 if _door_open else 0.0
 	if _door_t != door_target:
 		_door_t = move_toward(_door_t, door_target, delta / DOOR_S)

@@ -25,6 +25,8 @@ extends "res://src/game/level.gd"
 const Surface := preload("res://levels/warehouse/surface.gdshader")
 const GroundShader := preload("res://levels/delivery/ground.gdshader")
 const SkyShader := preload("res://levels/delivery/sky.gdshader")
+const CurtainShader := preload("res://levels/delivery/curtain.gdshader")
+const SafeZones := preload("res://src/game/safe_zones.gd")
 
 ## The truck, in its own space: nose along -Z, origin on the ground under the middle of the lowered
 ## tail lift. These are tools/blender/build_delivery.py's numbers.
@@ -83,12 +85,30 @@ var _ground_mat: ShaderMaterial
 var _bar_home := 0.0
 var _clock := 0.0
 
+## The safe zones (see payload_zones). The gates' light curtains and lit edges are bright while a zone is live
+## and out while it is not; the other side's live zone is solid to the player at this machine.
+const ZONE_WALL_LAYER := 1 << 11           # the layer the gates' walls are on: only the local player collides with it
+const ZONE_GLOW := [0.18, 2.6]             # a gate's lit edges: zone idle, zone live
+var _zones: Array = []
+var _zone_glow: Dictionary = {}            # zone name -> the material of its lit edges
+var _zone_curtains: Dictionary = {}        # zone name -> its curtains' materials
+var _zone_walls: Dictionary = {}           # zone name -> StaticBody3D
+var _zone_level: Dictionary = {}           # zone name -> how lit it is now, 0..1
+var _zone_sheets: Array[MeshInstance3D] = []
+var _zone_group := -1
+var _zone_side := -2
+var _masked: Node
+var _brewing: Dictionary = {}              # a coffee machine's node -> seconds until its next cup
+
 
 func _ready() -> void:
 	_truck = $Truck
 	_lift = $Truck/TailLift
 	_build_bodies()                  # the server needs these too: the truck stops shots and carries players
 	set_process(false)
+	_zones = payload_zones()
+	if str(Net.settings.get("mode", "")) == "payload":
+		carve_zones()                # before the robots' floor map is made
 	if DisplayServer.get_name() == "headless":
 		_installs_from_args()
 		return                       # a dedicated server or a test: collision and markers are all it needs
@@ -111,6 +131,8 @@ func _ready() -> void:
 	_build_lamps()
 	_build_truck_lights()
 	_build_install_lights()
+	_build_zones()
+	_build_coffee()
 	set_installs(_offered, _bad)
 	_installs_from_args()
 	_wheel = $Truck/Model.find_child("SteeringWheel", true, false) as Node3D
@@ -123,6 +145,8 @@ func _ready() -> void:
 ## A failing lamp does not blink like a beacon: it sags, steadies, and once in a while drops right out.
 func _process(delta: float) -> void:
 	_turn_wheel(delta)
+	_tick_zones(delta)
+	_tick_coffee(delta)
 	if not _flicker:
 		return
 	_clock += delta
@@ -366,6 +390,239 @@ func payload_spawns(side: int, group: int) -> Array[Transform3D]:
 		if str(child.name).begins_with(prefix):
 			out.append((child as Node3D).global_transform)
 	return out
+
+
+## The 20/10 prize stands where the level says (Places/clarity), not on whichever spawn is nearest the middle:
+## every spawn here is inside a safe zone.
+func pickup_points() -> Array[Dictionary]:
+	var out := super()
+	var at := get_node_or_null("Places/clarity") as Node3D
+	for p: Dictionary in out:
+		if p["kind"] == &"clarity" and at != null:
+			p["pos"] = at.global_position
+	return out
+
+
+## Where somebody is first put on this level, before a round has placed them: with their own side.
+func side_spawns(side: int, all: Array[Transform3D]) -> Array[Transform3D]:
+	if side < 0 or side > 1 or str(Net.settings.get("mode", "")) != "payload":
+		return all
+	return payload_spawns(side, 0)
+
+
+# ------------------------------------------------------------------ safe zones
+
+## The safe zone round each spawn area: {name, side, group, rect (Rect2 on the floor: x, z), y, tall,
+## gates ([a, b, out] as Vector2: an open edge and the way out of the zone across it), spawns}.
+## src/game/safe_zones.gd has the rules; tools/blender/build_delivery.py (ZONES) has the layout.
+func payload_zones() -> Array:
+	var out: Array = []
+	var holder := get_node_or_null("SafeZones")
+	if holder == null:
+		return out
+	for mark: Node3D in holder.get_children():
+		var r: Vector4 = mark.get_meta("rect")
+		var rect := Rect2(r.x, r.y, r.z - r.x, r.w - r.y)
+		var mid := rect.get_center()
+		var pts: PackedVector3Array = mark.get_meta("gates")
+		var gates: Array = []
+		for i in range(0, pts.size() - 1, 2):
+			var a := Vector2(pts[i].x, pts[i].z)
+			var b := Vector2(pts[i + 1].x, pts[i + 1].z)
+			var n := (b - a).orthogonal().normalized()
+			if n.dot((a + b) * 0.5 - mid) < 0.0:
+				n = -n
+			gates.append([a, b, n])
+		var side := int(mark.get_meta("side"))
+		var group := int(mark.get_meta("group"))
+		out.append({"name": str(mark.name), "side": side, "group": group, "rect": rect, "y": mark.global_position.y,
+			"tall": float(mark.get_meta("tall", 2.45)), "gates": gates, "spawns": payload_spawns(side, group)})
+	return out
+
+
+## Cuts every zone out of the floor map the robots are about to bake: none of them plans a way into one, or
+## through one. (A robot that comes back to life in its own walks straight out: safe_zones.gd, way_out.)
+func carve_zones() -> void:
+	for z: Dictionary in _zones:
+		if has_node("Carve_" + str(z["name"])):
+			continue
+		var r: Rect2 = (z["rect"] as Rect2).grow(0.15)
+		var cut := NavigationObstacle3D.new()
+		cut.name = "Carve_" + str(z["name"])
+		cut.avoidance_enabled = false
+		cut.affect_navigation_mesh = true
+		cut.carve_navigation_mesh = true
+		cut.height = 3.0
+		cut.vertices = PackedVector3Array([Vector3(r.position.x, 0, r.position.y), Vector3(r.end.x, 0, r.position.y),
+			Vector3(r.end.x, 0, r.end.y), Vector3(r.position.x, 0, r.end.y)])
+		add_child(cut)
+		cut.global_position = Vector3(0.0, float(z["y"]) - 0.2, 0.0)
+
+
+## The gates as they are seen and felt: each zone's lit edges get a material of their own; every gate gets a
+## light curtain rising from the strip in the floor, and a wall only the local player can touch.
+func _build_zones() -> void:
+	for z: Dictionary in _zones:
+		var zname := str(z["name"])
+		var color: Color = Net.TEAM_COLORS[int(z["side"])]
+		var lit := _glow(color.lightened(0.25), ZONE_GLOW[0])
+		_zone_glow[zname] = lit
+		var model := get_node_or_null("Parts/Zones/Zone_" + zname) as MeshInstance3D
+		if model != null:
+			model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			for i in model.mesh.get_surface_count():
+				var src := model.mesh.surface_get_material(i)
+				if src != null and src.resource_name.begins_with("zone_glow"):
+					model.set_surface_override_material(i, lit)
+		var wall := StaticBody3D.new()
+		wall.name = "ZoneWall_" + zname
+		wall.collision_layer = 0
+		wall.collision_mask = 0
+		var mats: Array = []
+		for gate: Array in z["gates"]:
+			var a: Vector2 = gate[0]
+			var b: Vector2 = gate[1]
+			var span := a.distance_to(b)
+			var mid := (a + b) * 0.5
+			var turn := atan2(-(b.y - a.y), b.x - a.x)
+			var tall: float = z["tall"]
+			var quad := QuadMesh.new()
+			quad.size = Vector2(span - 0.2, tall - 0.06)
+			var mat := ShaderMaterial.new()
+			mat.shader = CurtainShader
+			mat.set_shader_parameter("color", color.lightened(0.2))
+			mat.set_shader_parameter("span", span)
+			mat.set_shader_parameter("strength", 0.0)
+			mats.append(mat)
+			var sheet := MeshInstance3D.new()
+			sheet.name = "Curtain_" + zname
+			sheet.mesh = quad
+			sheet.material_override = mat
+			sheet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			sheet.position = Vector3(mid.x, float(z["y"]) + 0.03 + (tall - 0.06) * 0.5, mid.y)
+			sheet.rotation.y = turn
+			sheet.visible = false
+			sheet.set_meta("zone", zname)
+			_zone_sheets.append(sheet)
+			add_child(sheet)
+			var box := BoxShape3D.new()
+			box.size = Vector3(span + 0.3, 9.0, 0.3)
+			var shape := CollisionShape3D.new()
+			shape.shape = box
+			shape.position = Vector3(mid.x, float(z["y"]) + 4.5, mid.y)
+			shape.rotation.y = turn
+			shape.disabled = true
+			wall.add_child(shape)
+		_zone_curtains[zname] = mats
+		_zone_walls[zname] = wall
+		_zone_level[zname] = 0.0
+		# Not under the level: the robots' floor map is baked from everything under it, and these stop nobody but
+		# the player at this machine.
+		get_parent().add_child.call_deferred(wall)
+
+
+func _exit_tree() -> void:
+	for zname: String in _zone_walls:
+		if is_instance_valid(_zone_walls[zname]):
+			(_zone_walls[zname] as Node).queue_free()
+
+
+## Follows the game: which part of the job is being played, and which side the player here is on.
+func _tick_zones(delta: float) -> void:
+	if _zones.is_empty():
+		return
+	var game := get_parent()
+	var group := -1
+	var side := -1
+	if game != null and "objective_view" in game and game.objective_view != null and str(game.objective_view.st.get("mode", "")) == "payload":
+		group = SafeZones.group_of(int(game.objective_view.st.get("stage", 0)))
+		side = Net.team_of(multiplayer.get_unique_id())
+		var body: Node = game.local_player if "local_player" in game else null
+		if body != null and body != _masked and body is CollisionObject3D:
+			(body as CollisionObject3D).collision_mask |= ZONE_WALL_LAYER
+			_masked = body
+	if group != _zone_group or side != _zone_side:
+		_zone_group = group
+		_zone_side = side
+		for z: Dictionary in _zones:
+			var live := int(z["group"]) == group
+			var wall := _zone_walls[str(z["name"])] as StaticBody3D
+			wall.collision_layer = ZONE_WALL_LAYER if live and side >= 0 and int(z["side"]) != side else 0
+			for shape in wall.get_children():
+				(shape as CollisionShape3D).set_deferred(&"disabled", wall.collision_layer == 0)
+	for z: Dictionary in _zones:
+		var zname := str(z["name"])
+		var live := int(z["group"]) == group
+		var level: float = move_toward(float(_zone_level[zname]), 1.0 if live else 0.0, delta * 1.6)
+		if level != float(_zone_level[zname]) or live:
+			_zone_level[zname] = level
+			(_zone_glow[zname] as StandardMaterial3D).emission_energy_multiplier = lerpf(ZONE_GLOW[0], ZONE_GLOW[1], level)
+			# the other side's gate is the denser: it is shut to whoever is looking at it
+			var dense := 1.7 if side >= 0 and int(z["side"]) != side else 1.0
+			for mat: ShaderMaterial in _zone_curtains[zname]:
+				mat.set_shader_parameter("strength", level * dense)
+	for sheet: MeshInstance3D in _zone_sheets:
+		sheet.visible = float(_zone_level.get(str(sheet.get_meta("zone")), 0.0)) > 0.01
+
+
+# ------------------------------------------------------------- coffee machines
+
+## Each machine's cup and ready light are its own, so one can be brewing while the other has a cup waiting.
+func _build_coffee() -> void:
+	for node in $Props.get_children():
+		if not str(node.name).begins_with("Coffee"):
+			continue
+		var light := node.find_child("Light", true, false) as MeshInstance3D
+		if light != null:
+			light.set_surface_override_material(0, _glow(Color("73ffa0"), 2.2))
+			light.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Something only this level has was used (game.gd, _ev_prop). A coffee: args are who took it, how long the
+## lift lasts, how long the machine takes over the next cup.
+func prop_event(_idx: int, prop: Dictionary, action: StringName, args: Array) -> void:
+	if action != &"coffee" or args.size() < 3:
+		return
+	var node: Node3D = prop["node"]
+	_brewing[node] = float(args[2])
+	var cup := node.find_child("Cup", true, false) as Node3D
+	if cup != null:
+		cup.visible = false
+	var game := get_parent()
+	if game != null and int(args[0]) == multiplayer.get_unique_id() and "local_player" in game and game.local_player != null:
+		game.local_player.boost_left = float(args[1])
+		if game.hud != null:
+			game.hud.show_notice("COFFEE — QUICK ON YOUR FEET FOR %d s, AND YOUR HANDS SHAKE" % int(args[1]))
+
+
+## A machine with no cup under it is making one: its light breathes, then the cup is back and the light is steady.
+func _tick_coffee(delta: float) -> void:
+	var game := get_parent()
+	if game != null and "alive" in game and not game.alive and "local_player" in game and game.local_player != null:
+		game.local_player.boost_left = 0.0           # it does not outlast them
+	for node: Node3D in _brewing.keys():
+		if not is_instance_valid(node):
+			_brewing.erase(node)
+			continue
+		var left := float(_brewing[node]) - delta
+		_brewing[node] = left
+		var light := node.find_child("Light", true, false) as MeshInstance3D
+		var mat := (light.get_surface_override_material(0) as StandardMaterial3D) if light != null else null
+		if left <= 0.0:
+			_brewing.erase(node)
+			var cup := node.find_child("Cup", true, false) as Node3D
+			if cup != null:
+				cup.visible = true
+				cup.scale = Vector3.ONE * 0.6
+				create_tween().tween_property(cup, "scale", Vector3.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+			if mat != null:
+				mat.albedo_color = Color("73ffa0")
+				mat.emission = Color("73ffa0")
+				mat.emission_energy_multiplier = 2.2
+		elif mat != null:
+			mat.albedo_color = Color("ffb65c")
+			mat.emission = Color("ffb65c")
+			mat.emission_energy_multiplier = 0.5 + 0.9 * (0.5 + 0.5 * sin(left * 3.0))
 
 
 ## Gives anything made from this level's models (the kiosk's crate, say) the level's lit materials.
@@ -612,6 +869,12 @@ func _materials() -> Dictionary:
 		"frame_a": _surface(Color("17181c"), 0.3, 0.3, 0, Color.BLACK, 0.0),
 		"frame_b": _surface(Color("b98a2c"), 0.3, 0.8, 0, Color.BLACK, 0.0),
 		"frame_c": _surface(Color("9c2a35"), 0.3, 0.3, 0, Color.BLACK, 0.0),
+		# the safe zones' floor paint (their lit edges are given their own materials in _build_zones), the coffee machines
+		"zone_ops": _surface(Net.TEAM_COLORS[0], 0.7, 0.0, 0, Color.BLACK, 0.12),
+		"zone_sq": _surface(Net.TEAM_COLORS[1], 0.7, 0.0, 0, Color.BLACK, 0.12),
+		"coffee": _surface(Color("2b170c"), 0.35, 0.1, 0, Color.BLACK, 0.0),
+		"cup": _surface(Color("f1efe6"), 0.5, 0.0, 0, Color.BLACK, 0.02),
+		"ready": _glow(Color("73ffa0"), 2.2),
 	}
 
 

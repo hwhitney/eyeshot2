@@ -25,7 +25,10 @@ const KINDS := {
 	&"gantry": ["SET THE CONTAINER DOWN\nit lands wherever the crane has carried it", 10.0],
 	&"reefer": ["OPEN THE REEFER\ncold fog pours out across the lane", 22.0],
 	&"points": ["THROW THE POINTS\na wagon rolls down the siding: cover that moves, and it does not stop", 16.0],
+	&"coffee": ["GET A COFFEE\nquick on your feet for a while, and your hands shake", 25.0],
 }
+## A coffee: how long it lasts. Nobody can have a second while the first is still working.
+const COFFEE_S := 20.0
 ## The factory's belts carry whoever stands on them. Where the kiosks riding a
 ## belt are depends only on the time left in the round and on `line_base`, which
 ## moves each time somebody reverses the line, so every machine agrees.
@@ -177,6 +180,13 @@ func request_use(id: int, idx: int, facing: Vector3) -> void:
 	p["ready_at"] = now + int(float(KINDS[p["kind"]][1]) * 1000.0)
 	_log(id, p["kind"])
 	match p["kind"]:
+		&"coffee":
+			var who: Dictionary = server.state(id)
+			if now < int(who.get("coffee_until", 0)):
+				p["ready_at"] = 0            # still on their last one: the cup stays where it is
+				return
+			who["coffee_until"] = now + int(COFFEE_S * 1000.0)
+			game.broadcast(&"_ev_prop", [idx, &"coffee", [id, COFFEE_S, float(KINDS[&"coffee"][1])]])
 		&"extinguisher":
 			_smoke(idx, p["pos"] + Vector3.BACK.rotated(Vector3.UP, p["yaw"]) * 1.6 + Vector3(0, 1.0, 0))
 		&"forklift":

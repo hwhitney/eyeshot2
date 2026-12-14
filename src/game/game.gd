@@ -133,8 +133,8 @@ var _alt_ready_msec := 0
 var bolt_axis := 0.0
 var bolt_spread := 0.0
 var _flex_clock := 0.0
-const FLEX_PERIOD_S := 5.6         # one full breath of the line, wide to narrow and back: slow enough to pick your moment
-const AXIS_TURN_DEG_S := 150.0    # how fast right mouse turns it
+const FLEX_PERIOD_S := 4.0         # one full breath of the line, wide to narrow and back: slow enough to pick your moment
+const AXIS_TURN_DEG_S := 90.0     # how fast right mouse turns it
 var _spray_ready := 0
 var _spray_last: Dictionary = {}     # server: peer id -> when they last sprayed
 var _sprays: Array = []
@@ -318,9 +318,20 @@ func _apply_prefs() -> void:
 		world.environment.adjustment_brightness = Prefs.brightness
 
 
-func pick_spawn() -> Transform3D:
+func pick_spawn(id: int = 0) -> Transform3D:
 	var spawns: Array[Transform3D] = level.spawn_points()
+	if level.has_method(&"side_spawns"):         # a level with a place for each side: never among the other side
+		var own: Array[Transform3D] = level.side_spawns(Net.team_of(id if id != 0 else multiplayer.get_unique_id()), spawns)
+		if not own.is_empty():
+			spawns = own
 	return spawns[randi() % spawns.size()]
+
+
+## How long the player here lies down before coming back (longer for one side where the level has safe zones).
+func respawn_ms() -> int:
+	if str(Net.settings.get("mode", "")) == "payload" and level != null and level.has_method(&"payload_zones") and not level.payload_zones().is_empty():
+		return preload("res://src/game/safe_zones.gd").respawn_ms(Net.team_of(multiplayer.get_unique_id()))
+	return RESPAWN_MS
 
 
 func set_paused(value: bool) -> void:
@@ -375,6 +386,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		var letter := char(event.unicode).to_upper() if event.unicode > 0 else ""
 		if letter.length() == 1 and MatchServer.EXAM_LETTERS.contains(letter):
 			_send_exam_key(letter)
+			return
+		if event.keycode == KEY_BACKSPACE:
+			_send_exam_key("<")          # rubs out the last letter of the line being read
 			return
 	# DEBUG: inflict conditions on yourself to judge how they look.
 	if event is InputEventKey and event.pressed and not event.echo and not paused:
@@ -449,6 +463,8 @@ func _physics_process(delta: float) -> void:
 	_update_scope(playing, delta)
 	_update_attack(playing)
 	_update_alt(playing)
+	if kiosk_fix.has("antenna"):
+		local_player.speed_scale = 0.0      # both hands on the antenna: A and D tilt it (see _tick_antenna_game)
 
 	_send_accum += delta
 	if _send_accum >= SEND_INTERVAL:
@@ -518,7 +534,9 @@ func _update_stations(delta: float, playing: bool) -> void:
 		else:
 			_use_request.rpc_id(1, near_prop, look)
 	if objective_view != null and objective_view.use_prompt() != "" and near_station < 0 and near_prop < 0 and playing and Input.is_action_just_pressed(&"interact"):
-		if server != null:
+		if objective_view.placing_sticker():
+			objective_view.sticker_use()         # down where it is aimed, if that is on the mark
+		elif server != null:
 			server.objectives.use(1)
 		else:
 			_obj_use_request.rpc_id(1)
@@ -534,6 +552,8 @@ func _update_stations(delta: float, playing: bool) -> void:
 			_interact_request.rpc_id(1, near_station)
 	if not kiosk_fix.is_empty():
 		kiosk_fix["left"] = maxf(0.0, float(kiosk_fix["left"]) - delta)
+	if kiosk_fix.has("antenna"):
+		_tick_antenna_game(delta, playing)
 	if exam.has("scan"):
 		exam["scan_left"] = maxf(0.0, float(exam["scan_left"]) - delta)
 	if (_auto_exam == "right" or _auto_exam == "wrong") and not exam.is_empty() and not exam.has("scan"):   # "hold" just starts one
@@ -549,6 +569,45 @@ func _send_exam_key(letter: String) -> void:
 		server.exam_key(1, letter)
 	else:
 		_exam_key.rpc_id(1, letter)
+
+
+## The slow-internet fix, while it is ours (kiosk_fix has "antenna"): A and D tilt the prong in hand
+## the way it is seen from in front of the screen; let go and it stays. S or jump steps away. The
+## server moves the prong and says where it is (_ev_antenna); we only send which way the hand pushes.
+func _tick_antenna_game(delta: float, playing: bool) -> void:
+	var prong := int(kiosk_fix.get("prong", 0))
+	var push := 0                    # as seen: -1 left, 1 right
+	if _auto_exam != "":
+		# The test hook plays it as a person would: sweep while the signal is poor, then nudge and
+		# wait, and stay put the moment the lock starts to count.
+		var deg: float = kiosk_fix["deg"][maxi(prong, 0)]
+		var sweep := int(kiosk_fix.get("sweep", 1))
+		if deg >= Kiosk.ANTENNA_MAX - 0.5:
+			sweep = -1
+		elif deg <= Kiosk.ANTENNA_MIN + 0.5:
+			sweep = 1
+		kiosk_fix["sweep"] = sweep
+		kiosk_fix["auto_t"] = fmod(float(kiosk_fix.get("auto_t", 0.0)) + delta, 0.35)
+		var base := -96.0 + 20.0 * (1 if int(kiosk_fix.get("locked", 0)) != 0 else 0)
+		var near: bool = float(kiosk_fix.get("dbm", -96.0)) > base + 11.0
+		var outward := 0
+		if float(kiosk_fix.get("hold", 0.0)) <= 0.0 and (not near or float(kiosk_fix["auto_t"]) < 0.1):
+			outward = sweep
+		push = outward * (-1 if prong == 0 else 1)
+	elif playing:
+		if Input.is_action_just_pressed(&"move_back") or Input.is_action_just_pressed(&"jump"):
+			push = 2
+		else:
+			push = int(Input.is_action_pressed(&"move_right")) - int(Input.is_action_pressed(&"move_left"))
+	if push == int(kiosk_fix.get("push", 0)):
+		return
+	kiosk_fix["push"] = push
+	# Antenna 1 stands on the left: pushed to the right it tilts inward. Antenna 2 the other way.
+	var dir := 2 if push == 2 else push * (-1 if prong == 0 else 1)
+	if server != null:
+		server.antenna_turn(1, dir)
+	else:
+		_antenna_turn.rpc_id(1, dir)
 
 
 func _switch_to(slot: int) -> void:
@@ -619,7 +678,7 @@ func nearest_aid() -> Array:
 	var best: Node3D = null
 	var best_d := INF
 	for node: Node3D in _pickup_nodes.values():
-		if node.kind != &"glasses" and node.kind != &"contacts":
+		if node.kind != &"glasses" and node.kind != &"contacts" and node.kind != &"bifocals":
 			continue
 		var d: float = node.global_position.distance_to(local_player.global_position) + 10.0 * absf(node.power - vision.rx_sphere)
 		if d < best_d:
@@ -711,11 +770,11 @@ func _update_alt(playing: bool) -> void:
 	viewmodel.set_focus(_focus_held)
 	# A line weapon: its line breathes wide and narrow on its own, and turns while right mouse is held.
 	if def.alt == &"axis":
-		_flex_clock += get_process_delta_time()
+		_flex_clock += get_physics_process_delta_time()
 		var breath := 0.5 - 0.5 * cos(_flex_clock * TAU / FLEX_PERIOD_S)
 		bolt_spread = lerpf(def.cone_min_deg, def.cone_deg, breath)
 		if playing and alive and not round_over and Input.is_action_pressed(&"scope"):
-			bolt_axis = fposmod(bolt_axis + AXIS_TURN_DEG_S * get_process_delta_time(), 180.0)
+			bolt_axis = fposmod(bolt_axis + AXIS_TURN_DEG_S * get_physics_process_delta_time(), 180.0)
 		viewmodel.set_axis(bolt_axis)
 		viewmodel.set_spread(breath)
 		return
@@ -810,12 +869,35 @@ func _exam_key(letter: String) -> void:
 		server.exam_key(multiplayer.get_remote_sender_id(), letter)
 
 
+@rpc("any_peer", "call_remote", "reliable")
+func _antenna_turn(dir: int) -> void:
+	if server != null:
+		server.antenna_turn(multiplayer.get_remote_sender_id(), dir)
+
+
 ## The lobby: put `who` on `side` (yourself; the host may move anyone), and the host's start.
 func lobby_side(who: int, side: int) -> void:
 	if server != null:
 		server.request_side(multiplayer.get_unique_id(), who, side)
 	else:
 		_lobby_side_request.rpc_id(1, who, side)
+
+
+## The pair about to be fitted is a pair of bifocals (sent just before the fitting itself).
+var _fit_multifocal := false
+@rpc("authority", "call_remote", "reliable")
+func _ev_multifocal(on: bool) -> void:
+	_fit_multifocal = on
+
+
+func lobby_bot(side: int, by: int) -> void:
+	if server != null:
+		server.request_bot(multiplayer.get_unique_id(), side, by)
+
+
+func lobby_tier(tier_name: String) -> void:
+	if server != null:
+		server.request_tier(multiplayer.get_unique_id(), tier_name)
 
 
 func lobby_start() -> void:
@@ -834,6 +916,13 @@ func _lobby_side_request(who: int, side: int) -> void:
 func _obj_use_request() -> void:
 	if server != null and server.objectives != null:
 		server.objectives.use(multiplayer.get_remote_sender_id())
+
+
+## The floor sticker, put down at the point on the floor that was aimed at (the server checks it).
+@rpc("any_peer", "call_remote", "reliable")
+func _obj_sticker_request(at: Vector3) -> void:
+	if server != null and server.objectives != null:
+		server.objectives.place_sticker(multiplayer.get_remote_sender_id(), at)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -996,7 +1085,7 @@ func _ev_aid(id: int, kind: StringName, lens_hp: int, wear_left: float, reason: 
 			if kind == &"prk":
 				hud.show_notice("PRK COMPLETE  −10 HP\nPRK CAN'T BE REVERSED WITHOUT A DOCTOR")
 			else:
-				hud.show_notice("LASIK COMPLETE  −10 HP\nDR. EYECARE: pick up EYE DROPS before your eye dries out")
+				hud.show_notice("LASIK COMPLETE  −10 HP\nDR. EYECARE: blink (squint) when your eye dries out")
 		&"drops":
 			vision.lasik_clock = 0.0
 			hud.show_notice("EYE DROPS — dry-eye clock reset")
@@ -1006,8 +1095,10 @@ func _ev_aid(id: int, kind: StringName, lens_hp: int, wear_left: float, reason: 
 				vision.glasses_style = randi() % VisionState.GLASSES_STYLES.size()
 				# Eyes that can no longer focus up close are given bifocals; now and then so is anyone.
 				# Either kind of multifocal: lined bifocals or progressives, about as often as each other.
-				var multifocal: bool = vision.accommodation < 2.5 or randf() < 0.3
-				vision.progressive = multifocal and randf() < 0.5
+				# Bifocals are a pickup of their own now; plain glasses are always single vision.
+				var multifocal: bool = _fit_multifocal
+				_fit_multifocal = false
+				vision.progressive = false
 				vision.bifocal = multifocal and not vision.progressive
 				if vision.progressive:
 					hud.show_notice("%s PROGRESSIVES  %s D  ADD +%.2f\n%s · no line: the power builds as you look down, the low corners swim" % [VisionState.GLASSES_STYLES[vision.glasses_style],
@@ -1301,6 +1392,8 @@ func _ev_kiosk(station: int, state: int, who: int, seconds: float) -> void:
 	kiosk_fix = {}
 	if (state == 3 or state == 5) and who == multiplayer.get_unique_id():
 		kiosk_fix = {"station": station, "left": seconds, "total": maxf(seconds, 0.01)}
+		if state == 5:
+			kiosk_fix.merge({"antenna": true, "prong": 0, "deg": [0.0, 0.0], "dbm": -96.0, "hold": 0.0, "locked": 0, "push": 0})
 	var kiosk: Node3D = stations[station].get("node")
 	if kiosk != null and kiosk.has_method(&"set_signal"):
 		kiosk.set_signal(state == 0 or state >= 4)
@@ -1314,11 +1407,29 @@ func _ev_kiosk(station: int, state: int, who: int, seconds: float) -> void:
 			hud.show_notice("NO SIGNAL   open the kiosk and reseat the HDMI cable")
 	elif state == 4 and who == multiplayer.get_unique_id() and kiosk_faults.get(station, 0) == 4:
 		Sfx.play(&"exam_fail", at, -6.0)
-		hud.show_notice("INTERNET TOO SLOW   adjust the antenna, then low data mode")
+		hud.show_notice("INTERNET TOO SLOW   adjust the two antennas, then low data mode")
+	elif state == 6:
+		Sfx.play(&"exam_pass", at, -8.0)
 	elif state == 0:
 		Sfx.play(&"exam_pass", at, -6.0)
 		if who == multiplayer.get_unique_id():
 			hud.show_notice("THE KIOSK IS BACK   start the test")
+
+
+## A kiosk's two antennas, as the server has them (see MatchServer._antenna_args): the prongs on its
+## roof swing for everybody, and its service screen shows the signal. Ours to adjust: the HUD follows.
+@rpc("authority", "call_remote", "reliable")
+func _ev_antenna(station: int, deg_1: float, deg_2: float, dbm: float, hold: float, prong: int, locked: int) -> void:
+	if station < 0 or station >= stations.size():
+		return
+	var kiosk: Node3D = stations[station].get("node")
+	if kiosk != null and kiosk.has_method(&"set_antennas"):
+		kiosk.set_antennas(deg_1, deg_2, dbm, hold, prong, locked)
+	if kiosk_fix.has("antenna") and int(kiosk_fix["station"]) == station and prong >= 0:
+		if locked != int(kiosk_fix["locked"]):
+			Sfx.play(&"exam_letter")         # one locked: on to the other
+			kiosk_fix["push"] = 0            # the server let go of it for us
+		kiosk_fix.merge({"prong": prong, "deg": [deg_1, deg_2], "dbm": dbm, "hold": hold, "locked": locked}, true)
 
 
 ## The kiosk's eye scanner. step 0: it starts (seconds long); step 1: it has measured these eyes.
@@ -1628,7 +1739,7 @@ func _ev_death(victim: int, attacker: int, weapon_id: StringName, tag: StringNam
 		local_player.frozen = true
 		viewmodel.visible = false
 		var gun := Weapons.get_def(weapon_id)
-		hud.show_death(player_name(attacker) if attacker != 0 else "", gun.display_name if gun != null else str(weapon_id).to_upper(), tag, RESPAWN_MS / 1000.0)
+		hud.show_death(player_name(attacker) if attacker != 0 else "", gun.display_name if gun != null else str(weapon_id).to_upper(), tag, respawn_ms() / 1000.0)
 		_start_death_cam(doll, attacker)
 	hud.add_killfeed(player_name(attacker) if attacker != 0 else "", player_name(victim), weapon_id, tag)
 	_call_streak(victim, attacker)
@@ -1717,7 +1828,7 @@ func _drop_body(victim: int, attacker: int, weapon_id: StringName) -> Node3D:
 	var doll := Ragdoll.new()
 	doll.head = Net.head_of(victim)
 	doll.hat = Net.hat_of(victim)
-	doll.body_color = BODY_COLORS[absi(victim) % BODY_COLORS.size()]
+	doll.body_color = Net.team_colors()[Net.team_of(victim)] if Net.team_of(victim) >= 0 else BODY_COLORS[absi(victim) % BODY_COLORS.size()]     # the body keeps the colour it wore alive
 	var from := _seen_pos(attacker) if attacker != 0 else Vector3.INF
 	var push := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
 	if from != Vector3.INF and from.distance_to(at) > 0.05:

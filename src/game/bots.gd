@@ -25,6 +25,11 @@ const EYE := 1.7
 const MELEE_REACH := 2.0
 const SEND_INTERVAL := 1.0 / 30.0
 const AIDS: Array[StringName] = [&"glasses", &"contacts"]
+const APART := 0.85              ## robots stand no nearer one another than this
+const APART_SPEED := 3.0
+const SELF_DEFENCE_M := 9.0      ## a robot with a job still answers anything this near it
+const TRUCK_KEEP := 0.45         ## and stays this far outside the truck's sides
+const TRUCK_ROUND := 0.9         ## walking round it, this wide of them
 
 var game: Node3D
 var server: RefCounted
@@ -53,7 +58,7 @@ func setup(p_game: Node3D, p_server: RefCounted, count: int, tier_name: String, 
 
 func _add(bot_name: String) -> Dictionary:
 	var id := Net.add_bot(bot_name)
-	var spawn: Transform3D = game.pick_spawn()
+	var spawn: Transform3D = game.pick_spawn(id)
 	bots.append({"id": id, "pos": spawn.origin, "yaw": spawn.basis.get_euler().y, "pitch": 0.0,
 		"path": PackedVector3Array(), "path_i": 0, "repath_at": 0.0, "goal": "",
 		"target": 0, "seen_for": 0.0, "look_at": 0.0, "was_alive": true, "strafe": 1.0, "strafe_flip": 0.0, "sub_for": ""})
@@ -80,6 +85,37 @@ func add_sub(team: int, who: String) -> void:
 			b["pos"] = server.last[b["id"]]["pos"]
 			print("[bots] %s stands in for %s on side %d" % [bot_name, who, team])
 			return
+
+
+## The host, in the lobby: one more robot on this side, or one fewer.
+func add_to(team: int) -> bool:
+	if Net.players.size() >= Net.MAX_PLAYERS:
+		return false
+	var taken := {}
+	for id: int in Net.players:
+		taken[str(Net.players[id]["name"])] = true
+	var names := NAMES.duplicate()
+	names.shuffle()
+	for bot_name: String in names:
+		if not taken.has(bot_name):
+			var b := _add(bot_name)
+			Net.set_team(b["id"], team)
+			return true
+	return false
+
+
+func remove_from(team: int) -> bool:
+	for i in range(bots.size() - 1, -1, -1):
+		var id: int = bots[i]["id"]
+		if Net.team_of(id) == team or not Net.teams_on():
+			bots.remove_at(i)
+			Net.remove_bot(id)
+			return true
+	return false
+
+
+func set_tier(tier_name: String) -> void:
+	tier = TIERS.get(tier_name, TIERS["medium"])
 
 
 ## Somebody has come in: a stand-in steps out for them. Theirs if they are coming back,
@@ -180,6 +216,7 @@ func tick(delta: float) -> void:
 		server.objectives.set_path(NavigationServer3D.map_get_path(_map, ends[0], ends[1], true))
 	if bots.is_empty():
 		return
+	_keep_apart(delta)
 	var clock := Time.get_ticks_msec() / 1000.0
 	for b: Dictionary in bots:
 		var s: Dictionary = server.state(b["id"])
@@ -200,7 +237,7 @@ func tick(delta: float) -> void:
 			b["fiddle_at"] = clock + randf_range(1.5, 3.0)
 			for i in server.props.props.size():
 				var thing: Dictionary = server.props.props[i]
-				if thing["kind"] in [&"whiteboard", &"standby"] or randf() > 0.3:
+				if thing["kind"] in [&"whiteboard", &"standby", &"coffee"] or randf() > 0.3:
 					continue
 				if Vector2(thing["pos"].x - b["pos"].x, thing["pos"].z - b["pos"].z).length() < 2.4:
 					server.props.request_use(b["id"], i, Vector3.FORWARD.rotated(Vector3.UP, b["yaw"]))
@@ -214,6 +251,7 @@ func tick(delta: float) -> void:
 			b["target"] = 0
 		if server.round_active:
 			_think(b, s, delta, clock)
+		_clear_truck(b)
 		var ride: Vector3 = server.props.carry(b["pos"])         # standing on a conveyor
 		if ride != Vector3.ZERO:
 			b["pos"] = NavigationServer3D.map_get_closest_point(_map, b["pos"] + ride * delta)
@@ -245,7 +283,7 @@ func _think(b: Dictionary, s: Dictionary, delta: float, clock: float) -> void:
 	# Perception, a few times a second
 	if clock >= float(b["look_at"]):
 		b["look_at"] = clock + 0.15
-		b["target"] = _nearest_visible(b, sight)
+		b["target"] = _nearest_visible(b, sight, _job(b, clock))
 	var target: int = b["target"]
 	if target != 0 and (not server.last.has(target) or not server.state(target)["alive"]):
 		target = 0
@@ -255,6 +293,12 @@ func _think(b: Dictionary, s: Dictionary, delta: float, clock: float) -> void:
 	# Contacts: take them out before the cornea starves.
 	if s["aid"] == &"contacts" and float(s["worn_s"]) > server.contacts_safe_s - 4.0:
 		server.request_drop(id)
+
+	# A robot with a place in the objective (KIOSK RUN) goes about that; fighting comes second.
+	var job := _job(b, clock)
+	if not job.is_empty():
+		_work(b, s, job, delta, clock, noise)
+		return
 
 	if target == 0:
 		b["spin"] = false
@@ -503,7 +547,14 @@ func _walk_to(b: Dictionary, goal: Vector3, delta: float, clock: float, speed: f
 
 
 func _path_to(b: Dictionary, goal: Vector3, repath_at: float) -> void:
-	b["path"] = NavigationServer3D.map_get_path(_map, b["pos"], goal, true)
+	# In its own side's safe zone the floor map does not reach it: straight out by a gate first, then the map.
+	var lead: PackedVector3Array = server.zones.way_out(b["id"], b["pos"], goal, server.state(b["id"])["aid"] == &"") if server.zones != null else PackedVector3Array()
+	if lead.size() > 1:
+		var rest := NavigationServer3D.map_get_path(_map, lead[lead.size() - 1], goal, true)
+		lead.append_array(_round_truck(rest))
+		b["path"] = lead
+	else:
+		b["path"] = _round_truck(NavigationServer3D.map_get_path(_map, b["pos"], goal, true))
 	b["path_i"] = 1 if b["path"].size() > 1 else 0
 	b["repath_at"] = repath_at
 
@@ -542,13 +593,21 @@ func _turn_toward(b: Dictionary, dir: Vector3, delta: float) -> void:
 	b["pitch"] = float(b["pitch"]) + clampf(want_pitch - float(b["pitch"]), -step, step)
 
 
-func _nearest_visible(b: Dictionary, sight: float) -> int:
+func _nearest_visible(b: Dictionary, sight: float, job: Dictionary = {}) -> int:
 	var eye: Vector3 = b["pos"] + Vector3(0, EYE, 0)
 	var best := 0
 	var best_d := sight
+	var zones: RefCounted = server.zones
+	if zones != null and zones.in_own(b["id"]):
+		return 0              # in its own safe zone nothing it does can land: it walks out before it picks a fight
+	if not job.is_empty():
+		var threat := _nearest_threat(b, sight, job)
+		return 0 if threat != 0 and zones != null and zones.protected(threat) else threat
 	for id: int in Net.players:
 		if id == b["id"] or not server.last.has(id) or not server.state(id)["alive"] or Net.same_team(id, b["id"]):
 			continue
+		if zones != null and zones.protected(id):
+			continue          # in their safe zone, or only just out of it: nothing would land
 		# Nobody is hunted in their first moments back: time to get bearings.
 		if Time.get_ticks_msec() - int(server.state(id)["life_start"]) < SPAWN_GRACE_MS:
 			continue
@@ -558,3 +617,273 @@ func _nearest_visible(b: Dictionary, sight: float) -> int:
 			best_d = d
 			best = id
 	return best
+
+
+# ---- KIOSK RUN: a robot with a job ---------------------------------------------------
+
+## What the objective wants of this robot (see objectives.gd's bot_job), asked a few times a second.
+func _job(b: Dictionary, clock: float) -> Dictionary:
+	if server.objectives == null or server.objectives.mode != "payload":
+		return {}
+	if clock >= float(b.get("job_at", 0.0)):
+		b["job_at"] = clock + 0.25
+		b["job"] = server.objectives.bot_job(b["id"], b["pos"])
+	return b.get("job", {})
+
+
+## Whom a robot with a job shoots at: whoever it is told to first; otherwise the nearest it can see
+## that is near the load, or right on top of it. Nobody is chased across the level.
+func _nearest_threat(b: Dictionary, sight: float, job: Dictionary) -> int:
+	var eye: Vector3 = b["pos"] + Vector3(0, EYE, 0)
+	var anchor: Vector3 = job["anchor"]
+	var best := 0
+	var best_d := INF
+	for id: int in Net.players:
+		if id == b["id"] or not server.last.has(id) or not server.state(id)["alive"] or Net.same_team(id, b["id"]):
+			continue
+		if Time.get_ticks_msec() - int(server.state(id)["life_start"]) < SPAWN_GRACE_MS:
+			continue
+		var feet: Vector3 = server.last[id]["pos"]
+		var their: Vector3 = feet + Vector3(0, EYE, 0)
+		var d := eye.distance_to(their)
+		if d >= sight:
+			continue
+		var rank := d
+		if id == int(job["prey"]):
+			rank = d * 0.3
+		elif d > SELF_DEFENCE_M and feet.distance_to(anchor) > server.objectives.ROBOT_THREAT:
+			continue
+		elif Vector2(feet.x - anchor.x, feet.z - anchor.z).length() < float(job["zone"]):
+			rank = d * 0.5         # on the point: they are what is holding it up, or moving it
+		if rank < best_d and server.world_ray(eye, their).is_empty() and not server.props.smoke_between(eye, their):
+			best_d = rank
+			best = id
+	return best
+
+
+## Go where the job is and stay there. The one with the job (or the point) never leaves it: it shoots
+## from where it stands, or on the way. The others keep their place by the load and fight within
+## their leash of it; eyes, a gun and health are fetched only when close by and nobody is shooting.
+func _work(b: Dictionary, s: Dictionary, job: Dictionary, delta: float, clock: float, noise: float) -> void:
+	var target: int = b["target"]
+	var stick: bool = job["stick"]
+	var goal: Vector3 = job["goal"]
+	var anchor: Vector3 = job["anchor"]
+	var speed: float = float(job["speed"]) if float(job["speed"]) > 0.0 else RUN_SPEED
+	if not stick and target == 0:
+		if clock >= float(b.get("errand_at", 0.0)):
+			b["errand_at"] = clock + 1.0
+			b["errand"] = _errand(b, s)
+		var errand: Vector3 = b.get("errand", Vector3.INF)
+		if errand != Vector3.INF:
+			goal = errand
+	var at: Vector3 = b["pos"]
+	var off := Vector2(at.x - anchor.x, at.z - anchor.z).length()
+	if target != 0 and not stick and off <= float(job["leash"]):
+		_shoot(b, s, target, delta, clock, noise, true)
+		return
+	if Vector2(goal.x - at.x, goal.z - at.z).length() > 0.5:
+		_walk_to(b, goal, delta, clock, speed)
+	if target != 0:
+		_shoot(b, s, target, delta, clock, noise, false)
+		return
+	b["spin"] = false
+	var moved: Vector3 = b["pos"] - at
+	if moved.length_squared() > 0.000001:
+		_turn_toward(b, Vector3(moved.x, 0, moved.z).normalized(), delta)
+
+
+## Something worth a short detour, or INF.
+func _errand(b: Dictionary, s: Dictionary) -> Vector3:
+	var kinds: Array[StringName] = []
+	var reach := 12.0
+	if s["aid"] == &"" and Net.twist() != "bare":
+		kinds = AIDS
+		reach = 24.0
+	elif not s["weapons"].has(int(WeaponDef.Slot.SIDEARM)):
+		for w in Weapons.ALL:
+			if not w.is_melee():
+				kinds.append(w.id)
+	elif int(s["hp"]) < 12:
+		kinds = [&"health"]
+	else:
+		return Vector3.INF
+	var found := _nearest_pickup(b, kinds)
+	return found if found != Vector3.INF and found.distance_to(b["pos"]) < reach else Vector3.INF
+
+
+## Turn on them and fire, as in any fight; with `move`, strafe and close in as well.
+func _shoot(b: Dictionary, s: Dictionary, target: int, delta: float, clock: float, noise: float, move: bool) -> void:
+	var id: int = b["id"]
+	var their: Vector3 = server.last[target]["pos"]
+	var to_eye: Vector3 = their - b["pos"]
+	var dist := to_eye.length()
+	var dir := to_eye / maxf(dist, 0.001)
+	_turn_toward(b, dir, delta)
+	var gun := _ready_gun(id, s)
+	var reach: float = server._held_def(s).gun_range if gun else 0.0
+	b["spin"] = gun and server._held_def(s).spinup_ms > 0
+	if move and gun:
+		b["strafe_flip"] = float(b["strafe_flip"]) - delta
+		if float(b["strafe_flip"]) <= 0.0:
+			b["strafe_flip"] = randf_range(0.6, 1.6)
+			b["strafe"] = -float(b["strafe"])
+		if dist > minf(16.0, reach * 0.7):
+			_walk_to(b, their, delta, clock, FIGHT_SPEED)
+		else:
+			_step_on_mesh(b, dir.cross(Vector3.UP).normalized() * float(b["strafe"]) * FIGHT_SPEED * 0.7 * delta)
+	elif move and dist > MELEE_REACH * 0.8:
+		_walk_to(b, their, delta, clock, RUN_SPEED)
+	var facing := Vector3.FORWARD.rotated(Vector3.RIGHT, b["pitch"]).rotated(Vector3.UP, b["yaw"])
+	if float(b["seen_for"]) < float(tier["react"]):
+		return
+	if gun and facing.dot(dir) > 0.95 and randf() < delta * 0.45:
+		var trick: StringName = server._held_def(s).alt
+		var suits := false
+		match trick:
+			&"plate": suits = int(s["hp"]) < 12 and dist > 5.0
+			&"mine": suits = dist > 6.0
+			&"flash": suits = dist < 9.0
+			&"kick", &"airblast": suits = dist < 4.0
+			&"other": suits = dist < reach
+		if suits:
+			server.request_alt(id, facing)
+	if facing.dot(dir) > 0.985 and ((gun and dist < reach and not (server._held_def(s).fire_mode == &"rocket" and dist < 5.0)) or dist < MELEE_REACH + 0.4):
+		var aim := Vector3.FORWARD.rotated(Vector3.RIGHT, float(b["pitch"]) + randfn(0.0, noise * 0.5)) \
+			.rotated(Vector3.UP, float(b["yaw"]) + randfn(0.0, noise * 0.5))
+		server.request_attack(id, aim)
+
+
+# ---- room: one another, and the truck ------------------------------------------------
+
+## Is this robot being carried (at the wheel of the truck)?
+func _pinned(b: Dictionary) -> bool:
+	var obj: RefCounted = server.objectives
+	return obj != null and obj.mode == "payload" and obj.stage == obj.DRIVE and obj._hauler == b["id"]
+
+
+func _nudge(b: Dictionary, step: Vector3) -> void:
+	var want: Vector3 = b["pos"] + step
+	var snapped := NavigationServer3D.map_get_closest_point(_map, want)
+	if snapped.distance_to(want) < 0.4:
+		b["pos"] = snapped
+
+
+## No two robots on one spot: any two nearer than APART ease away from each other.
+func _keep_apart(delta: float) -> void:
+	for i in bots.size():
+		var a: Dictionary = bots[i]
+		if not server.state(a["id"])["alive"]:
+			continue
+		for j in range(i + 1, bots.size()):
+			var c: Dictionary = bots[j]
+			var gap: Vector3 = a["pos"] - c["pos"]
+			if absf(gap.y) > 1.5 or not server.state(c["id"])["alive"]:
+				continue
+			gap.y = 0.0
+			var d := gap.length()
+			if d >= APART:
+				continue
+			var away := gap / d if d > 0.01 else Vector3(cos(i * 2.4), 0.0, sin(i * 2.4))
+			var step := away * minf((APART - d) * 0.5, APART_SPEED * delta)
+			if not _pinned(a):
+				_nudge(a, step)
+			if not _pinned(c):
+				_nudge(c, -step)
+
+
+## The truck's footprint in its own space, grown by `margin`: [low corner, high corner] as (x, z).
+func _truck_rect(margin: float) -> Array[Vector2]:
+	var obj: RefCounted = server.objectives
+	return [Vector2(-obj.TRUCK_HALF_W - margin, obj.TRUCK_NOSE_Z - margin), Vector2(obj.TRUCK_HALF_W + margin, -0.8 + margin)]
+
+
+## The floor map was made with the truck where it started; wherever it is now, a robot is not in it.
+func _clear_truck(b: Dictionary) -> void:
+	var obj: RefCounted = server.objectives
+	if obj == null or not obj.has_method(&"truck_solid") or not obj.truck_solid() or _pinned(b):
+		return
+	var tx: Transform3D = obj.truck_xform()
+	var p: Vector3 = tx.affine_inverse() * (b["pos"] as Vector3)
+	var box := _truck_rect(TRUCK_KEEP)
+	if p.x <= box[0].x or p.x >= box[1].x or p.z <= box[0].y or p.z >= box[1].y or absf(p.y) > 1.5:
+		return
+	# Out by the nearest face.
+	var out := p
+	var to_side := minf(p.x - box[0].x, box[1].x - p.x)
+	var to_nose := p.z - box[0].y
+	var to_tail := box[1].y - p.z
+	if to_side <= to_nose and to_side <= to_tail:
+		out.x = box[0].x if p.x < 0.0 else box[1].x
+	elif to_nose < to_tail:
+		out.z = box[0].y
+	else:
+		out.z = box[1].y
+	var want: Vector3 = tx * out
+	want.y = b["pos"].y
+	var snapped := NavigationServer3D.map_get_closest_point(_map, want)
+	b["pos"] = snapped if snapped.distance_to(want) < 0.6 else want
+
+
+## Does the line from a to c cross the inside of the box [lo, hi]?
+func _seg_hits(a: Vector2, c: Vector2, lo: Vector2, hi: Vector2) -> bool:
+	var t0 := 0.0
+	var t1 := 1.0
+	var d := c - a
+	for axis in 2:
+		if absf(d[axis]) < 0.0001:
+			if a[axis] <= lo[axis] or a[axis] >= hi[axis]:
+				return false
+		else:
+			var u := (lo[axis] - a[axis]) / d[axis]
+			var v := (hi[axis] - a[axis]) / d[axis]
+			t0 = maxf(t0, minf(u, v))
+			t1 = minf(t1, maxf(u, v))
+			if t0 >= t1:
+				return false
+	return true
+
+
+## A walking route that would go through the truck is taken round its corners instead.
+func _round_truck(path: PackedVector3Array) -> PackedVector3Array:
+	var obj: RefCounted = server.objectives
+	if path.size() < 2 or obj == null or not obj.has_method(&"truck_solid") or not obj.truck_solid():
+		return path
+	var tx: Transform3D = obj.truck_xform()
+	var inv := tx.affine_inverse()
+	var inner := _truck_rect(TRUCK_KEEP)
+	var outer := _truck_rect(TRUCK_ROUND)
+	var corners: Array[Vector2] = [outer[0], Vector2(outer[1].x, outer[0].y), outer[1], Vector2(outer[0].x, outer[1].y)]
+	var out := PackedVector3Array([path[0]])
+	for i in range(1, path.size()):
+		var from: Vector3 = out[out.size() - 1]
+		var la: Vector3 = inv * from
+		var lc: Vector3 = inv * path[i]
+		var a := Vector2(la.x, la.z)
+		var c := Vector2(lc.x, lc.z)
+		if absf(la.y) < 2.0 and _seg_hits(a, c, inner[0], inner[1]):
+			# By one corner, or two next to each other: whichever is shortest and clear.
+			var best: Array[Vector2] = []
+			var best_len := INF
+			for k in 4:
+				for via: Array in [[corners[k]], [corners[k], corners[(k + 1) % 4]], [corners[k], corners[(k + 3) % 4]]]:
+					var stops: Array[Vector2] = [a]
+					for corner: Vector2 in via:
+						stops.append(corner)
+					stops.append(c)
+					var total := 0.0
+					var clear := true
+					for n in range(1, stops.size()):
+						total += stops[n - 1].distance_to(stops[n])
+						if _seg_hits(stops[n - 1], stops[n], inner[0], inner[1]):
+							clear = false
+					if clear and total < best_len:
+						best_len = total
+						best.clear()
+						for corner: Vector2 in via:
+							best.append(corner)
+			for corner: Vector2 in best:
+				var world: Vector3 = tx * Vector3(corner.x, 0.0, corner.y)
+				out.append(Vector3(world.x, from.y, world.z))
+		out.append(path[i])
+	return out

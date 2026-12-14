@@ -66,6 +66,7 @@ var _side_shown := -1
 var _lobby_title: Label
 var _lobby_head: Label
 var _lobby_cols: Array[Dictionary] = []
+var _lobby_tier: Button
 var _lobby_start: Button
 var _lobby_note: Label
 var _lobby_key := ""
@@ -523,7 +524,7 @@ func _ready() -> void:
 	_prompt_box = _panel()
 	_prompt_box.set_anchors_preset(Control.PRESET_CENTER)
 	_prompt_box.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_prompt_box.position = Vector2(0, 170)
+	_prompt_box.position = Vector2(0, 228)        # its own row, under the notice bar, so the two never share a line
 	_prompt_box.visible = false
 	root.add_child(_prompt_box)
 	_prompt = _label("", C_TEXT, 16)
@@ -756,14 +757,14 @@ func _process(delta: float) -> void:
 	_health.text = ("HP %d   ARMOR %d" % [game.hp, game.armor]) if game.armor > 0 else "HP %d" % game.hp
 	if game.exam.has("scan"):
 		if game.exam.has("rx"):
-			_prompt.text = "EYES MEASURED\n%s\nnow read the chart" % VisionState.rx_line(game.exam["rx"])
+			_prompt.text = "EYES MEASURED\n%s" % VisionState.rx_line(game.exam["rx"])
 		else:
 			var done := 1.0 - float(game.exam["scan_left"]) / maxf(float(game.exam["scan_s"]), 0.01)
 			var filled := roundi(done * 20.0)
 			_prompt.text = "EYE SCAN   look at the balloon and hold still\n%s" % ("█".repeat(filled) + "░".repeat(20 - filled))
 	elif not game.exam.is_empty():
 		var e: Dictionary = game.exam
-		_prompt.text = "VISION TEST   LINE %d OF 4   %s\ntype the letters on the kiosk   %s" % [
+		_prompt.text = "VISION TEST   LINE %d OF 4   %s\ntype the four letters, left to right   %s   BACKSPACE rubs one out" % [
 			int(e["line"]) + 1, ["100/20", "80/20", "40/20", "20/20"][e["line"]],
 			"●".repeat(e["idx"]) + "○".repeat(4 - int(e["idx"]))]
 	elif game.clinic_station >= 0:
@@ -771,6 +772,11 @@ func _process(delta: float) -> void:
 		var filled := roundi(game.clinic_progress * 20.0)
 		_prompt.text = "%s IN PROGRESS   %d%%\n%s\nstay on the pad   costs 10 HP" % [kind, roundi(game.clinic_progress * 100.0),
 			"█".repeat(filled) + "░".repeat(20 - filled)]
+	elif game.kiosk_fix.has("antenna"):
+		var fix: Dictionary = game.kiosk_fix
+		var lock := roundi(clampf(float(fix["hold"]), 0.0, 1.0) * 12.0)
+		_prompt.text = "ANTENNA %d OF 2   %d dBm   %s\nA  D  tilt it     let go on the strongest signal to lock it     S  step away" % [
+			int(fix["prong"]) + 1, roundi(float(fix["dbm"])), "█".repeat(lock) + "░".repeat(12 - lock)]
 	elif not game.kiosk_fix.is_empty():
 		var mended := 1.0 - float(game.kiosk_fix["left"]) / float(game.kiosk_fix["total"])
 		var bar := roundi(mended * 20.0)
@@ -781,7 +787,7 @@ func _process(delta: float) -> void:
 	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) == 2:
 		_prompt.text = "E   RESEAT THE HDMI CABLE\nbetween the screen and the computer"
 	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) == 4:
-		_prompt.text = "E   ADJUST THE ANTENNA\nthe internet is too slow for a test"
+		_prompt.text = "E   ADJUST THE ANTENNAS\nthe internet is too slow for a test"
 	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) == 6:
 		_prompt.text = "E   SWITCH TO LOW DATA MODE"
 	elif game.near_station >= 0 and int(game.kiosk_faults.get(game.near_station, 0)) in [3, 5]:
@@ -823,6 +829,8 @@ func _process(delta: float) -> void:
 		show_notice("UNCORRECTED VISION — FOLLOW THE MARKER TO GLASSES OR CONTACTS")
 	if game.rig.squint_amount() > 0.5:
 		lines.append("SQUINTING   half speed · can't attack")
+	if game.local_player.boost_left > 0.0:
+		lines.append("COFFEE   %ds   quick feet · shaky hands" % ceili(game.local_player.boost_left))
 	_vision.text = "\n".join(lines)
 
 	var w: WeaponDef = game.weapon
@@ -930,8 +938,22 @@ func _build_lobby(root: Control) -> void:
 		list.custom_minimum_size = Vector2(0, 200)
 		box.add_child(list)
 		var join := _button("JOIN %s" % Net.TEAM_NAMES[side], func() -> void: game.lobby_side(multiplayer.get_unique_id(), side))
+		var robots := HBoxContainer.new()
+		robots.add_theme_constant_override("separation", 8)
+		var more := _button("+ ROBOT", func() -> void: game.lobby_bot(side, 1))
+		var fewer := _button("− ROBOT", func() -> void: game.lobby_bot(side, -1))
+		for b: Button in [more, fewer]:
+			b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			b.add_theme_font_size_override("font_size", 15)
+			robots.add_child(b)
+		box.add_child(robots)
 		box.add_child(join)
-		_lobby_cols.append({"head": head, "role": role, "list": list, "join": join, "box": box})
+		_lobby_cols.append({"head": head, "role": role, "list": list, "join": join, "box": box, "robots": robots})
+	_lobby_tier = _button("", func() -> void:
+		var tiers := ["easy", "medium", "hard"]
+		game.lobby_tier(tiers[(tiers.find(str(Net.settings.get("bot_tier", "medium"))) + 1) % 3]))
+	_lobby_tier.add_theme_font_size_override("font_size", 15)
+	col.add_child(_lobby_tier)
 	_lobby_start = _button("START THE ROUND", func() -> void: game.lobby_start())
 	_lobby_start.custom_minimum_size = Vector2(0, 52)
 	col.add_child(_lobby_start)
@@ -942,7 +964,7 @@ func _build_lobby(root: Control) -> void:
 
 ## Everything the lobby shows, as one string: it is redrawn only when this changes.
 func _lobby_state() -> String:
-	var key := str(Net.settings.get("mode", "")) + "|"
+	var key := str(Net.settings.get("mode", "")) + "|" + str(Net.settings.get("bot_tier", "")) + "|"
 	var ids: Array = Net.players.keys()
 	ids.sort()
 	for id: int in ids:
@@ -997,10 +1019,13 @@ func _fill_lobby() -> void:
 		c["join"].visible = sides
 		c["role"].text = roles[side]
 		c["role"].visible = payload
+		c["robots"].visible = host
 		c["join"].disabled = Net.team_of(me) == side
 		c["join"].text = ("YOU ARE %s" if Net.team_of(me) == side else "JOIN %s") % Net.TEAM_NAMES[side]
 	_lobby_start.visible = host
-	_lobby_note.text = ("Click a name to move it across. Robots even the sides out when you start." if sides else "Start when everyone is in.") if host else "Waiting for the host to start the round."
+	_lobby_tier.visible = host
+	_lobby_tier.text = "ROBOT SKILL: %s   (click to change)" % str(Net.settings.get("bot_tier", "medium")).to_upper()
+	_lobby_note.text = ("Click a name to move it across. Add or take away robots under each side." if sides else "Start when everyone is in.") if host else "Waiting for the host to start the round."
 
 
 func _board_text() -> String:

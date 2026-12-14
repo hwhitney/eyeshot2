@@ -354,11 +354,18 @@ func _process(_delta: float) -> void:
 			if _args.has("walkover"):
 				for id: int in Net.players:
 					Net.players[id]["team"] = 0
+		if not _args.has("walkover") and _game.server.scores != null and Net.players.has(1):
+			# Robots against robots: the host, who is nobody at a keyboard, sits it out (on Status Quo's
+			# roster and never alive), so the sides are even and Ops' robots may take the test themselves.
+			Net.players[1]["team"] = 1
+			var idle: Dictionary = _game.server.state(1)
+			idle["alive"] = false
+			idle["respawn_at"] = now + 3600000
 		if int(obj.stage) != _objlog_next:
 			_objlog_next = int(obj.stage)
 			print("DELIVERY t=%d stage %d %s, crate at %s, %d%%" % [(now - _probe_msec) / 1000, obj.stage, obj.STAGE_NAMES[obj.stage], obj.cart_pos(), int(obj.score[0])])
 		if now >= _delivery_log:
-			_delivery_log = now + 20000
+			_delivery_log = now + (4000 if _args.has("where") else 20000)
 			var kills := [0, 0]
 			var deaths := [0, 0]
 			for id: int in _game.server.scores:
@@ -368,7 +375,13 @@ func _process(_delta: float) -> void:
 			for id: int in Net.players:
 				if _game.server.last.has(id) and _game.server.state(id)["alive"] and (_game.server.last[id]["pos"] as Vector3).distance_to(obj.cart_pos()) < 8.0:
 					near[maxi(Net.team_of(id), 0)] += 1
-			print("DLOG t=%d stage %d m=%.1f hauler %d block %d near %s kills %s deaths %s left %d" % [(now - _probe_msec) / 1000, obj.stage, obj._m, obj._hauler, obj._count_near(obj.cart_pos(), obj.JACK_BLOCK, 1), near, kills, deaths, (_game.server.round_ends_msec - now) / 1000])
+			if _args.has("where"):          # where each side's living robots are: metres from the load
+				var gaps := [[], []]
+				for id: int in Net.players:
+					if id < 0 and _game.server.last.has(id) and _game.server.state(id)["alive"]:
+						gaps[maxi(Net.team_of(id), 0)].append(int((_game.server.last[id]["pos"] as Vector3).distance_to(obj.cart_pos())))
+				print("DWHERE ops %s sq %s  sq at %s" % [gaps[0], gaps[1], Net.players.keys().filter(func(i: int) -> bool: return i < 0 and Net.team_of(i) == 1 and _game.server.last.has(i)).map(func(i: int) -> Vector3: return (_game.server.last[i]["pos"] as Vector3).snappedf(1.0))])
+			print("DLOG t=%d stage %d m=%.1f hauler %d block %d crew %d roll %.1f unpack %.2f pack %.2f near %s kills %s deaths %s left %d" % [(now - _probe_msec) / 1000, obj.stage, obj._m, obj._hauler, int(obj.st.get("block", 0)), obj._crew, obj._roll, obj._unpack, obj._pack, near, kills, deaths, (_game.server.round_ends_msec - now) / 1000])
 		if _args.has("walkover") and obj.stage == obj.TEST:
 			obj._advance(obj.DONE)         # the vision test needs a person at the keyboard
 		if obj.over or not _game.server.round_active or now - _probe_msec > int(_args.get("probe-seconds", "420")) * 1000:

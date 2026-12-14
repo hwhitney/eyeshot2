@@ -162,7 +162,7 @@ func twist() -> String:
 
 
 # ---- teams ---------------------------------------------------------------
-const TEAM_NAMES: Array[String] = ["VIOLET", "ORANGE"]
+const TEAM_NAMES: Array[String] = ["OPS", "STATUS QUO"]
 const TEAM_COLORS: Array[Color] = [Color("5736d9"), Color("ff9a3a")]
 
 func teams_on() -> bool:

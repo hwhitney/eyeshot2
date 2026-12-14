@@ -54,10 +54,10 @@ const LEVEL_NAMES := {"warehouse": "THE WAREHOUSE", "scrapyard": "THE SCRAP YARD
 const ROUNDS := [300, 600, 900]
 ## The modes the menu offers. Lens Heist, Focal Point, Chart War and One Good Pair still run
 ## (--mode=ctf|hill|stations|specs) but are put away until each has a level made for it.
-const MENU_MODES: Array[String] = ["solo", "teams", "outbreak", "payload"]
-const MODE_BLURBS: Array[String] = ["", "Violet against orange. No friendly fire.",
-	"Pink eye spreads by knock-out, or four seconds at arm's length. The pink-eyed carry only a penlight.",
-	"Violet delivers a new kiosk: pallet jack to the truck, walk the truck to the shops, pallet jack to the optician, unpack it, pass its vision test. Orange stops them. Played on THE DELIVERY."]
+## Teams and Outbreak are put away too until they have been played properly (--mode=teams|outbreak).
+const MENU_MODES: Array[String] = ["solo", "payload"]
+const MODE_BLURBS: Array[String] = ["",
+	"Ops delivers a new kiosk: pallet jack to the truck, drive the truck to the shops, pallet jack to the optician, unpack it, pass its vision test. Status Quo stops them. Played on THE DELIVERY."]
 
 const TIPS: Array[String] = [
 	"You spawn with your own prescription. Find glasses or contacts that match it.",
@@ -343,8 +343,6 @@ func _page_play() -> Control:
 	sides.add_child(_dim_label("1  MODE"))
 	_mode = OptionButton.new()
 	_mode.add_item("SOLO")
-	_mode.add_item("TEAMS")
-	_mode.add_item("OUTBREAK")
 	_mode.add_item("KIOSK RUN")
 	_style_field(_mode)
 	sides.add_child(_mode)

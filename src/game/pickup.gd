@@ -9,8 +9,8 @@ const ToonKit := preload("res://src/art/toon_kit.gd")
 const Weapons := preload("res://src/weapons/weapons.gd")
 const Pad := preload("res://art/levels/warehouse/pad.glb")
 const BeaconShader := preload("res://src/fx/beacon.gdshader")
-const COLORS := {&"glasses": Color("ffce5e"), &"contacts": Color("5eecff"), &"health": Color("5eff8f"), &"eyedrops": Color("9fd8ff"), &"clarity": Color("fff0b8")}
-const LABELS := {&"glasses": "GLASSES", &"contacts": "CONTACTS", &"health": "+8 HP", &"eyedrops": "EYE DROPS", &"clarity": "20/10 VISION"}
+const COLORS := {&"bifocals": Color("e8a53a"), &"glasses": Color("ffce5e"), &"contacts": Color("5eecff"), &"health": Color("5eff8f"), &"eyedrops": Color("9fd8ff"), &"clarity": Color("fff0b8")}
+const LABELS := {&"bifocals": "BIFOCALS", &"glasses": "GLASSES", &"contacts": "CONTACTS", &"health": "+8 HP", &"eyedrops": "EYE DROPS", &"clarity": "20/10 VISION"}
 const WEAPON_COLOR := Color("b89cff")
 const WEAPON_MODELS := {&"opiagun": "res://art/weapons/opiagun/opiagun.glb", &"tonometer": "res://art/weapons/tonometer/tonometer.glb",
 	&"gatling": "res://art/weapons/gatling/gatling.glb", &"cannon": "res://art/weapons/cannon/cannon.glb",
@@ -52,8 +52,9 @@ func _ready() -> void:
 		ToonKit.dress(model, mats)
 	else:
 		# Modelled in tools/blender/build_pickups.py; the kit's material names are dressed here.
-		var model: Node3D = load("res://art/pickups/%s.glb" % kind).instantiate()
-		model.scale = Vector3.ONE * float({&"glasses": 0.95, &"contacts": 1.15, &"health": 1.25, &"eyedrops": 1.3, &"clarity": 1.5}.get(kind, 1.0))
+		# Bifocals are the glasses' frame, squarer and deeper gold, with a reading segment label.
+		var model: Node3D = load("res://art/pickups/%s.glb" % (&"glasses" if kind == &"bifocals" else kind)).instantiate()
+		model.scale = Vector3(1.3, 0.92, 1.0) * 0.95 if kind == &"bifocals" else Vector3.ONE * float({&"glasses": 0.95, &"contacts": 1.15, &"health": 1.25, &"eyedrops": 1.3, &"clarity": 1.5}.get(kind, 1.0))
 		model.position.y = float({&"contacts": -0.22, &"glasses": 0.05}.get(kind, 0.0))
 		_icon.add_child(model)
 		var mats := ToonKit.standard(color)
@@ -67,6 +68,8 @@ func _ready() -> void:
 	label.text = weapon_def.display_name if weapon_def != null else LABELS.get(kind, str(kind).to_upper())
 	if kind == &"glasses" or kind == &"contacts":
 		label.text += "\n%s D" % VisionState.signed(power)
+	elif kind == &"bifocals":
+		label.text += "\n%s D  ADD +%.2f" % [VisionState.signed(power), VisionState.BIFOCAL_ADD_D]
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.position.y = 1.55
 	label.pixel_size = 0.005
@@ -137,6 +140,9 @@ func _build_beacon(weapon_def: WeaponDef, color: Color, glow: ShaderMaterial) ->
 		for corner: Vector2 in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1), Vector2(-1, 1)]:
 			var post := _shaft(0.035, 0.05, tall, tint, 0.85, 0)
 			post.position += Vector3(corner.x * half, 0.0, corner.y * half)
+		# A soft shaft of the cage's colour standing well above it: a weapon behind a stack of crates still shows
+		# where it is from across a hall. Fainter and narrower than the aids' shafts, which matter more.
+		_shaft(0.07, 0.30, 7.0 if heavy else 5.6, tint, 0.26, 0)
 		if heavy:
 			for i in 4:
 				var bar := BoxMesh.new()
@@ -147,7 +153,7 @@ func _build_beacon(weapon_def: WeaponDef, color: Color, glow: ShaderMaterial) ->
 				add_child(edge)
 		return
 	match kind:
-		&"glasses":
+		&"glasses", &"bifocals":
 			for x: float in [-0.34, 0.34]:
 				var lens := _shaft(0.13, 0.22, 7.6, color, 0.60, 0)
 				lens.position.x = x

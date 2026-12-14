@@ -13,6 +13,9 @@ extends SceneTree
 ## way the robots bake theirs joins every stage to the next, to the fork and to
 ## every install spot.
 
+## The safe zones' rules (src/game/safe_zones.gd). Loaded when first wanted: it names the autoloads, which are not there yet when this compiles.
+var ZoneRules: GDScript:
+	get: return load("res://src/game/safe_zones.gd")
 const SCENE := "res://levels/delivery/delivery.tscn"
 const CRATE := "res://art/levels/delivery/kiosk_crate.glb"
 const AIDS: Array[String] = ["glasses", "contacts", "health", "eyedrops", "clarity"]
@@ -370,9 +373,18 @@ func _initialize() -> void:
 		await physics_frame
 	_report("set_installs() takes all %d combinations; only the spot left out has something standing on it" % combos, combos == 16 and wrong.is_empty(), ", ".join(wrong))
 
-	# 9. Spawns: five or more for each side at each stage, violet by the cargo, orange well down the route and out of violet's sight.
+	# 9. Spawns and safe zones: each side has a zone for each part of the job and comes back inside it; Status Quo
+	#    never in the warehouse, never in sight of the Ops spawns or of where the cargo starts; no zone on the route.
 	var cargo: Array[Vector3] = [h1[0], dr[0], h2[0]]
 	var lines: Array[PackedVector3Array] = [h1 + dr, dr + h2, h2]
+	var zones: Array = level.payload_zones()
+	var zone_of := {}
+	for z: Dictionary in zones:
+		zone_of["%d_%d" % [z["side"], z["group"]]] = z
+	_report("six safe zones: one a side for the warehouse, the road and the shops", zones.size() == 6 and zone_of.size() == 6, "%d" % zones.size())
+	var whole: PackedVector3Array = h1 + dr + h2
+	for br: PackedVector3Array in branches:
+		whole.append_array(br)
 	for group in 3:
 		var violet: Array[Transform3D] = level.payload_spawns(0, group)
 		var orange: Array[Transform3D] = level.payload_spawns(1, group)
@@ -390,17 +402,76 @@ func _initialize() -> void:
 			for a: Transform3D in orange:
 				if _ray(v.origin + Vector3(0, 1.6, 0), a.origin + Vector3(0, 1.6, 0)).is_empty():
 					seen += 1
-		var facing := 0
-		for x: Transform3D in violet:
-			if (-x.basis.z).dot((_point_along(lines[group], 15.0) - x.origin).normalized()) > 0.0:
-				facing += 1
-		for x: Transform3D in orange:
-			if (-x.basis.z).dot((_nearest(lines[group], x.origin) - x.origin).normalized()) > -0.3 or (-x.basis.z).dot((cargo[group] - x.origin).normalized()) > 0.0:
-				facing += 1
-		_report("stage %d: five or more spawns a side, violet by the cargo, orange 30 to 45 m down the route and out of sight" % group,
-			violet.size() >= 5 and orange.size() >= 5 and v_far < 16.0 and a_min >= 28.0 and a_max <= 47.0 and seen == 0 and facing == violet.size() + orange.size(),
-			"%d violet within %.0f m of the cargo; %d orange %.0f to %.0f m along; %d sight lines open; %d of %d face the action" % [violet.size(), v_far, orange.size(),
-				a_min, a_max, seen, facing, violet.size() + orange.size()])
+		for a: Transform3D in orange:
+			if _ray(a.origin + Vector3(0, 1.6, 0), cargo[group] + Vector3(0, 1.4, 0)).is_empty():
+				seen += 1
+		var misplaced: PackedStringArray = []
+		for side in 2:
+			var own: Dictionary = zone_of.get("%d_%d" % [side, group], {})
+			for x: Transform3D in (violet if side == 0 else orange):
+				if own.is_empty() or not ZoneRules.holds(own, x.origin + Vector3(0, 0.1, 0), -0.5):
+					misplaced.append("%s is not 0.5 m inside its own zone" % x.origin.snapped(Vector3.ONE * 0.1))
+				for z: Dictionary in zones:
+					if int(z["side"]) != side and ZoneRules.holds(z, x.origin + Vector3(0, 0.1, 0), 1.0):
+						misplaced.append("%s is in the other side's %s" % [x.origin.snapped(Vector3.ONE * 0.1), z["name"]])
+				if side == 1 and x.origin.x < -60.0:
+					misplaced.append("%s is in the warehouse" % x.origin.snapped(Vector3.ONE * 0.1))
+				if not _ray(x.origin + Vector3(0, 1.0, 0), x.origin + Vector3(0, 1.0, 0) - x.basis.z * 1.2).is_empty():
+					misplaced.append("%s faces a wall" % x.origin.snapped(Vector3.ONE * 0.1))
+		_report("stage %d: five or more spawns a side, each inside its own safe zone and clear of the other side's; Status Quo out of the warehouse and out of sight" % group,
+			violet.size() >= 5 and orange.size() >= 5 and seen == 0 and misplaced.is_empty() and a_min >= 15.0,
+			"%d Ops within %.0f m of the cargo; %d Status Quo %.0f to %.0f m along; %d sight lines open; %s" % [violet.size(), v_far, orange.size(),
+				a_min, a_max, seen, ", ".join(misplaced)])
+	var on_route: PackedStringArray = []
+	var clearances: PackedStringArray = []
+	for z: Dictionary in zones:
+		var r: Rect2 = z["rect"]
+		var nearest := 999.0
+		var length := 0.0
+		for k in range(1, whole.size()):
+			var steps := maxi(1, int(whole[k - 1].distance_to(whole[k]) / 0.25))
+			if whole[k - 1].distance_to(whole[k]) > 30.0:
+				continue          # the jump from the end of one line to the start of the next
+			for t in steps + 1:
+				var at := whole[k - 1].lerp(whole[k], float(t) / steps)
+				var dx := maxf(maxf(r.position.x - at.x, at.x - r.end.x), 0.0)
+				var dz := maxf(maxf(r.position.y - at.z, at.z - r.end.y), 0.0)
+				nearest = minf(nearest, Vector2(dx, dz).length())
+		clearances.append("%s %.1f m" % [z["name"], nearest])
+		if nearest < 3.0:
+			on_route.append(str(z["name"]))
+		if (z["gates"] as Array).is_empty():
+			on_route.append("%s has no gate" % z["name"])
+	_report("no safe zone is on the route, on a branch of it, or within 3 m of one; each has a gate", on_route.is_empty(), ", ".join(clearances))
+	var things_in: PackedStringArray = []
+	for p: Dictionary in level.props():
+		for z: Dictionary in zones:
+			if ZoneRules.holds(z, (p["xform"] as Transform3D).origin + Vector3(0, 0.2, 0), 2.0):
+				things_in.append("%s in %s" % [(p["node"] as Node).name, z["name"]])
+	var coffee := 0
+	for p: Dictionary in level.props():
+		if p["kind"] == &"coffee":
+			coffee += 1
+	_report("nothing usable stands in a safe zone; two coffee machines", things_in.is_empty() and coffee == 2, "%s; %d machines" % [", ".join(things_in), coffee])
+	# The 20/10 prize and the weapons are for both sides: none inside a zone. Each zone has glasses and contacts of its own.
+	var in_zone: PackedStringArray = []
+	for z: Dictionary in zones:
+		var aids := 0
+		for pt: Dictionary in level.pickup_points():
+			if ZoneRules.holds(z, (pt["pos"] as Vector3) + Vector3(0, 0.2, 0)):
+				if pt["kind"] in [&"glasses", &"contacts"]:
+					aids += 1
+				else:
+					in_zone.append("%s in %s" % [pt["kind"], z["name"]])
+		if aids < 2:
+			in_zone.append("%s has %d of glasses and contacts" % [z["name"], aids])
+	_report("every safe zone has glasses and contacts in it and nothing else to pick up", in_zone.is_empty(), ", ".join(in_zone))
+	var near_guns := 0
+	for pt: Dictionary in level.pickup_points():
+		var at: Vector3 = pt["pos"]
+		if load("res://src/weapons/weapons.gd").get_def(pt["kind"]) != null and at.x < -90.0 and at.z > -10.0 and at.z < -1.0:
+			near_guns += 1
+	_report("two or more weapons lie on the way from the Ops warehouse spawn to the crate", near_guns >= 2, "%d" % near_guns)
 	_report("spawn_points() gives all of them", level.spawn_points().size() >= 30, "%d" % level.spawn_points().size())
 
 	# 10. The crate: a pallet, four sides and a lid, each its own node hinged where it should be.
@@ -444,6 +515,38 @@ func _initialize() -> void:
 			last = h
 		_report("%s climbs steadily to the top" % run[0], ok and absf(last - float(run[3])) < 0.15, "top at %.2f m" % last)
 
+	# 11b. No low pockets at the foot of a stair: anywhere round a flight the floor is either built over (solid at
+	#      shin height) or there is room to stand. A gap under a slope that takes the feet and not the head is a trap.
+	for run: Array in [["the north stair to the gantry", Vector3(-72.3, 0, -16.0), Vector3(-64.6, 0, -16.0)], ["the south stair to the gantry", Vector3(-72.3, 0, 16.0), Vector3(-64.6, 0, 16.0)],
+			["the footbridge's north flight", Vector3(-9.2, 0, -11.4), Vector3(-0.9, 0, -11.4)], ["the footbridge's south flight", Vector3(9.2, 0, 1.4), Vector3(0.9, 0, 1.4)],
+			["the gallery's north flight", Vector3(74.3, 0, -4.15), Vector3(68.1, 0, -4.15)], ["the gallery's south flight", Vector3(74.3, 0, 4.15), Vector3(68.1, 0, 4.15)]]:
+		var run_a: Vector3 = run[1]
+		var run_b: Vector3 = run[2]
+		var pk_dir := (run_b - run_a).normalized()
+		var pk_side_dir := pk_dir.cross(Vector3.UP)
+		var pk_pockets: PackedStringArray = []
+		var pk_tried := 0
+		var pk_s_along := -1.63
+		while pk_s_along <= run_a.distance_to(run_b) + 0.01:
+			var pk_w := -2.23
+			while pk_w <= 2.24:
+				var pk_at := run_a + pk_dir * pk_s_along + pk_side_dir * pk_w
+				pk_tried += 1
+				var pk_probe := PhysicsPointQueryParameters3D.new()
+				var pk_low := 9.0
+				for hgt: float in [0.3, 0.6, 0.9, 1.2, 1.5, 1.8]:
+					pk_probe.position = pk_at + Vector3(0, hgt, 0)
+					if not _space.intersect_point(pk_probe, 1).is_empty():
+						pk_low = hgt
+						break
+				pk_probe.position = pk_at + Vector3(0, 0.3, 0)
+				# open at shin height (so feet go in) with something lower than head height above it
+				if pk_low > 0.3 and pk_low < 9.0 and pk_pockets.size() < 6:
+					pk_pockets.append("(%.1f, %.1f) is shut at %.1f m" % [pk_at.x, pk_at.z, pk_low])
+				pk_w += 0.2
+			pk_s_along += 0.2
+		_report("%s has no low pocket beside or under it to wedge in" % run[0], pk_pockets.is_empty(), "%d places tried; %s" % [pk_tried, ", ".join(pk_pockets)])
+
 	# 12. Registered, and kept out of the rotation.
 	var net_script: GDScript = load("res://src/net/net.gd")
 	var levels: Dictionary = net_script.get_script_constant_map().get("LEVELS", {})
@@ -451,6 +554,7 @@ func _initialize() -> void:
 	_report("the game knows the level, and the rotation leaves it out", str(levels.get("delivery", "")) == SCENE and source.contains('id != "delivery"'), str(levels.get("delivery", "")))
 
 	# 13. Navigation, baked exactly as the robots bake it (src/game/bots.gd).
+	level.carve_zones()              # as the level does for itself in KIOSK RUN: the zones are cut out of the robots' floor map
 	level.add_to_group(&"nav_source")
 	var mesh := NavigationMesh.new()
 	mesh.agent_radius = 0.5
@@ -481,13 +585,47 @@ func _initialize() -> void:
 				goals.append(install)
 			var lost: PackedStringArray = []
 			for goal: Transform3D in goals + [install]:
-				var path := NavigationServer3D.map_get_path(map, from_all[0].origin, goal.origin, true)
-				if path.size() < 2 or path[path.size() - 1].distance_to(goal.origin) > 1.5:
+				var path := NavigationServer3D.map_get_path(map, _gate_of(zones, from_all[0].origin), _gate_of(zones, goal.origin), true)
+				if path.size() < 2 or path[path.size() - 1].distance_to(_gate_of(zones, goal.origin)) > 1.5:
 					lost.append("%s (%.1f m short)" % [goal.origin.snapped(Vector3.ONE * 0.1), path[path.size() - 1].distance_to(goal.origin) if path.size() > 0 else -1.0])
 			_report("a robot can walk from %s's stage %d spawns to %s and to the install bay" % ["violet" if side == 0 else "orange", group,
 				"every stage %d spawn" % (group + 1) if group < 2 else "the shop"], lost.is_empty(), ", ".join(lost))
-	var start: Vector3 = level.payload_spawns(0, 0)[0].origin
+	var start: Vector3 = _gate_of(zones, level.payload_spawns(0, 0)[0].origin)
 	var lost: PackedStringArray = []
+	# every gate of every zone opens onto floor a robot can walk, and no robot's way anywhere crosses a zone
+	var shut: PackedStringArray = []
+	for z: Dictionary in zones:
+		for gate: Array in z["gates"]:
+			var out_at: Vector2 = ((gate[0] as Vector2) + (gate[1] as Vector2)) * 0.5 + (gate[2] as Vector2) * ZoneRules.EXIT_OUT
+			var want := Vector3(out_at.x, float(z["y"]), out_at.y)
+			var near := NavigationServer3D.map_get_closest_point(map, want)
+			var path := NavigationServer3D.map_get_path(map, near, install.origin, true)
+			if near.distance_to(want) > 0.6 or path.size() < 2 or path[path.size() - 1].distance_to(install.origin) > 1.5:
+				shut.append("%s gate at %s (%.1f m off the map)" % [z["name"], want.snapped(Vector3.ONE * 0.1), near.distance_to(want)])
+			for k in path.size() - 1:
+				for t in 9:
+					var at := path[k].lerp(path[k + 1], t / 8.0)
+					for other: Dictionary in zones:
+						if ZoneRules.holds(other, at + Vector3(0, 0.2, 0), -0.3) and shut.size() < 8:
+							shut.append("the way from %s crosses %s" % [z["name"], other["name"]])
+	_report("every gate opens onto floor a robot can walk on to the shop, and no way from one crosses a zone", shut.is_empty(), ", ".join(shut))
+	# how long the walk back is, at a run (7.5 m/s), from each zone to where the cargo starts that part and to where it ends it
+	var ends: Array[Vector3] = [dr[0], h2[0], install.origin]
+	for group in 3:
+		var walk: PackedStringArray = []
+		for side in 2:
+			var z: Dictionary = zone_of["%d_%d" % [side, group]]
+			var from: Vector3 = (z["spawns"][0] as Transform3D).origin
+			var out: Vector3 = _gate_of(zones, from)
+			var t: PackedFloat32Array = []
+			for goal: Vector3 in [cargo[group], ends[group]]:
+				var path := NavigationServer3D.map_get_path(map, out, goal, true)
+				var d := from.distance_to(out)
+				for k in range(1, path.size()):
+					d += path[k - 1].distance_to(path[k])
+				t.append(d / 7.5)
+			walk.append("%s %.0f s to where the cargo starts, %.0f s to where it ends" % [["OPS", "STATUS QUO"][side], t[0], t[1]])
+		print("INFO  stage group %d walk back: %s" % [group, "; ".join(walk)])
 	# the fork, the four spots, where a customer stands at each, and every metre of every branch, are on the mesh
 	var off_mesh: PackedStringArray = []
 	var places: Array = [["the fork", fork]]
@@ -514,7 +652,7 @@ func _initialize() -> void:
 	_report("the fork, the four spots, where a customer stands at each, and all %d m of the branches are on the navigation mesh, and a robot can walk to them" % (places.size() - 9),
 		off_mesh.is_empty(), ", ".join(off_mesh))
 	for m in marks:
-		var goal := m.global_position
+		var goal := _gate_of(zones, m.global_position)
 		var path := NavigationServer3D.map_get_path(map, start, goal, true)
 		if path.size() < 2 or path[path.size() - 1].distance_to(goal) > 1.5:
 			lost.append("%s (%.1f m short)" % [m.name, path[path.size() - 1].distance_to(goal) if path.size() > 0 else -1.0])
@@ -531,7 +669,7 @@ func _initialize() -> void:
 	for goal: Array in [["the gantry over the roller door", Vector3(-62.5, 4.4, 0)], ["the footbridge", Vector3(0, 4.9, -5)], ["the gallery over the concourse", Vector3(67.5, 3.4, 0)],
 			["the packing bench", Vector3(-93, 0, 0)], ["the tail lift at the warehouse", Vector3(-54.6, 0, 0)], ["the delivery bay", Vector3(36, 0, -2.8)],
 			["the north back lane", Vector3(0, 0, -18.9)], ["the south back lane", Vector3(0, 0, 18.9)], ["the cafe", Vector3(64, 0, -12)],
-			["the service corridor", Vector3(58, 0, 17.9)], ["the far end of the concourse", Vector3(90, 0, 0)]]:
+			["the service corridor", Vector3(66, 0, 17.9)], ["the far end of the concourse", Vector3(90, 0, 0)]]:
 		var path := NavigationServer3D.map_get_path(map, start, goal[1], true)
 		var reached: bool = path.size() > 1 and path[path.size() - 1].distance_to(goal[1]) < 1.5
 		_report("a robot can walk to %s" % goal[0], reached, "%d points, ends %.1f m away" % [path.size(),
@@ -539,6 +677,22 @@ func _initialize() -> void:
 
 	print("RESULT: %s" % ("ALL PASSED" if _fails == 0 else "%d FAILED" % _fails))
 	quit(1 if _fails > 0 else 0)
+
+
+## For a place inside a safe zone (which the robots' floor map does not cover): the floor just outside that
+## zone's nearest gate, where a robot leaving it joins the map. Any other place: itself.
+func _gate_of(zones: Array, at: Vector3) -> Vector3:
+	for z: Dictionary in zones:
+		if ZoneRules.holds(z, at + Vector3(0, 0.2, 0), 0.2):
+			var best := at
+			var best_d := INF
+			for gate: Array in z["gates"]:
+				var p: Vector2 = ((gate[0] as Vector2) + (gate[1] as Vector2)) * 0.5 + (gate[2] as Vector2) * ZoneRules.EXIT_OUT
+				if p.distance_to(Vector2(at.x, at.z)) < best_d:
+					best_d = p.distance_to(Vector2(at.x, at.z))
+					best = Vector3(p.x, float(z["y"]), p.y)
+			return best
+	return at
 
 
 ## What a box put at `pose` touches (not the ground, not anything in `skip`), or "".

@@ -7,6 +7,7 @@ Output (committed): art/props/kiosk/kiosk.glb
     Kiosk     base plate, slab body, forward-leaning face module with camera box
               and scanner slot, lensometer tray scoop with light strips, twin antennas
       Screen  the portrait touchscreen (own object and material so Godot can drive it)
+      Antenna1, Antenna2  the two prongs, each pivoted on its knuckle so Godot can tilt it
 
 Proportions from the real product diagram: slab body about 0.58 x 2.40 x 0.34 m,
 screen centred near 1.74 m, about 2.95 m to the antenna tips. Front is +Y here
@@ -23,6 +24,12 @@ OUT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                     "..", "..", "art", "props", "kiosk", "kiosk.glb"))
 BOX = dict(seg=4, phase=math.pi / 4)   # 4-sided lathe = box; radius 1.414 = full half-width
 FRONT = 0.17                            # y of the body's front face
+# The two antenna prongs. Antenna1 is on the left of somebody facing the screen (+X), Antenna2 on the right.
+ANTENNA_X = (0.20, -0.20)
+ANTENNA_Y = -0.09
+ANTENNA_HINGE = 2.458                   # the knuckle each prong tilts on
+ANTENNA_COLLAR = [(0, 2.40), (0.034, 2.40), (0.034, 2.45), (0.026, 2.46), (0, 2.46)]
+ANTENNA_PRONG = [(0, 2.45), (0.018, 2.45), (0.018, 2.90), (0.026, 2.92), (0.026, 2.95), (0, 2.95)]
 
 reset()
 k = Part("Kiosk", (0, 0, 0))
@@ -60,11 +67,16 @@ k.tilt(mark, "X", 14.0, (0, FRONT, 0.0))
 for v in list(k.bm.verts)[mark:]:
     v.co.z += 1.02
 
-# Twin antennas at the top rear: chunky so they survive blur
-for x in (-0.20, 0.20):
-    k.lathe([(0, 2.40), (0.034, 2.40), (0.034, 2.45), (0.018, 2.47), (0.018, 2.90), (0.026, 2.92), (0.026, 2.95), (0, 2.95)],
-            "face", center=(x, -0.09, 0), seg=10)
+# Twin antennas at the top rear: chunky so they survive blur. The collar is part of the body; the prong
+# above it is its own object, pivoted on the knuckle, so Godot can tilt it (see ANTENNA_* below).
+for x in ANTENNA_X:
+    k.lathe(ANTENNA_COLLAR, "face", center=(x, ANTENNA_Y, 0), seg=10)
 k.build()
+for i, x in enumerate(ANTENNA_X):
+    a = Part("Antenna%d" % (i + 1), (x, ANTENNA_Y, ANTENNA_HINGE), k)
+    a.sphere(0.027, "face", center=(x, ANTENNA_Y, ANTENNA_HINGE), steps=8)
+    a.lathe(ANTENNA_PRONG, "face", center=(x, ANTENNA_Y, 0), seg=10)
+    a.build()
 
 # The portrait touchscreen: a thin slab proud of the face module, leaning with it
 screen = Part("Screen", (0, FRONT + 0.128, 1.74), k)

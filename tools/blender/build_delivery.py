@@ -109,6 +109,37 @@ BRANCHES = [
     [FORK, (85.6, 8.2), (86.3, 11.2), (86.5, 14.6), (87.3, 16.5), (88.6, 17.45), (90.2, 17.45)],   # north-east, round the tables, to the consulting room
     [FORK, (82.9, 6.9), (81.4, 7.0), (78.4, 7.0)],                                          # west, along inside the shop window
 ]
+# Where each side comes back in: one spawn area a side for each part of the job (group 0 the warehouse, 1 the road,
+# 2 the shops), each a safe zone the other side cannot enter. Ops (side 0, "v") come in behind the work; Status Quo
+# (side 1, "a") come in ahead of it and off to one side, never in the warehouse, out of sight of where the crate is.
+#   rect    (x0, y0, x1, y1): the floor the zone covers
+#   gates   its open edges, each a line across the floor from wall to wall (or to a corner post)
+#   spawns  (x, y, yaw) for each place somebody can come in
+# build_zones() draws the painted line and the gate on every open edge; tools/gen_delivery.py writes the markers;
+# src/game/safe_zones.gd holds the rules.
+ZONES = [
+    {"name": "v0", "side": 0, "group": 0, "rect": (-98.9, 10.4, -91.0, 16.9),
+     "gates": [((-99.0, 10.4), (-91.0, 10.4)), ((-91.0, 10.4), (-91.0, 17.0))],
+     "spawns": [(-97.0, 12.2, 180), (-95.0, 12.2, 180), (-93.0, 12.2, 180), (-97.0, 14.2, 180), (-95.0, 14.0, 180), (-93.0, 14.2, 180)]},
+    {"name": "a0", "side": 1, "group": 0, "rect": (-37.4, -20.3, -29.0, -17.6),
+     "gates": [((-37.4, -20.4), (-37.4, -17.5)), ((-29.0, -20.4), (-29.0, -17.5))],
+     "spawns": [(-36.2, -19.5, 90), (-35.0, -18.4, 90), (-33.8, -19.5, 90), (-32.6, -18.4, 90), (-31.4, -19.5, 90), (-30.2, -18.4, 90)]},
+    {"name": "v1", "side": 0, "group": 1, "rect": (-59.3, 13.1, -50.5, 20.3),
+     "gates": [((-59.4, 13.1), (-50.5, 13.1)), ((-50.5, 13.1), (-50.5, 20.4))],
+     "spawns": [(-57.6, 14.5, -90), (-55.6, 14.5, -90), (-53.6, 14.5, -90), (-57.6, 16.3, -90), (-55.6, 16.3, -90), (-53.6, 16.3, -90)]},
+    {"name": "a1", "side": 1, "group": 1, "rect": (8.5, -20.3, 20.0, -17.6),
+     "gates": [((8.5, -20.4), (8.5, -17.5)), ((20.0, -20.4), (20.0, -17.5)), ((14.0, -17.6), (16.4, -17.6))],
+     "spawns": [(9.6, -19.5, -90), (10.7, -18.4, -90), (11.8, -19.5, -90), (12.9, -18.4, -90), (17.6, -18.4, 90), (18.8, -19.5, 90)]},
+    {"name": "v2", "side": 0, "group": 2, "rect": (19.5, 17.6, 29.4, 20.3),
+     "gates": [((19.5, 17.5), (19.5, 20.4)), ((29.4, 17.5), (29.4, 20.4))],
+     "spawns": [(21.0, 18.4, -90), (22.2, 19.5, -90), (23.4, 18.4, -90), (24.6, 19.5, -90), (25.8, 18.4, -90), (27.0, 19.5, -90)]},
+    {"name": "a2", "side": 1, "group": 2, "rect": (52.8, -19.3, 63.6, -16.5),
+     "gates": [((52.8, -18.8), (52.8, -17.2)), ((63.6, -19.4), (63.6, -16.4))],
+     "spawns": [(54.6, -18.7, -90), (55.9, -17.2, -90), (57.2, -18.7, -90), (58.5, -17.2, -90), (59.8, -18.7, -90), (61.1, -17.2, -90)]},
+]
+GATE_H = 2.45                               # how high a gate's posts stand, and its light curtain
+# the coffee machines: (x, y, the top of the counter each stands on, yaw). Front toward the model's -Y.
+COFFEE = [(-98.6, -13.9, 0.92, 90.0), (64.6, MY - 1.52, 1.14, 0.0)]
 SPOT_LAMPS = []  # {"name": "s<spot>_<role>", "kind", "at", "aim" (spots), "color", "energy", "range", "angle"}: the lights delivery.gd switches
 CLOSED = [[], [], [], []]  # for each spot, the boxes of collision (lo, hi) of what stands on it when it is not on offer
 
@@ -133,6 +164,9 @@ if BLENDER:
         "blind": (0.86, 0.82, 0.72, 1), "lamp_dead": (0.55, 0.56, 0.55, 1),
         "cab_trim": (0.23, 0.25, 0.29, 1), "cab_trim_light": (0.42, 0.45, 0.50, 1), "cab_dash": (0.17, 0.18, 0.22, 1),
         "cab_seat": (0.27, 0.29, 0.34, 1), "cab_lining": (0.72, 0.73, 0.76, 1), "cab_floor": (0.14, 0.15, 0.17, 1),
+        "zone_ops": (0.34, 0.21, 0.85, 1), "zone_sq": (1.0, 0.60, 0.23, 1), "zone_glow_ops": (0.56, 0.42, 1.0, 1),
+        "zone_glow_sq": (1.0, 0.66, 0.30, 1), "coffee": (0.17, 0.09, 0.05, 1), "ready": (0.45, 1.0, 0.62, 1),
+        "cup": (0.95, 0.94, 0.90, 1),
     })
 
     class Part(KitPart):
@@ -299,15 +333,20 @@ def sign(p, s, at, faces, size, board="sign_dark", ink="letter_white", pad=0.22,
     w = max(min_w, tw + 2 * pad)
     h = th + 2 * pad
     plate(p, at, faces, w + 0.10, h + 0.10, 0.0, thick * 0.55, rim, chamfer=0.10)
-    plate(p, at, faces, w, h, 0.0, thick, board, chamfer=0.05)
+    plate(p, at, faces, w, h, thick * 0.2, thick, board, chamfer=0.05)        # its back is inside the rim: two faces in one plane flicker
     o = FACES[faces][1]
     text(p, s, ink, tuple(at[k] + o[k] * thick for k in range(3)), faces, size)
     return w, h
 
 
-def flight(p, x, y, z, toward, run, rise, width, tread="deckplate", frame="steel_dark", rails=True, rail="hazard"):
+HEADROOM = 2.2                              # under a flight, anything lower than this is closed in: nobody wedges under the stringer
+
+
+def flight(p, x, y, z, toward, run, rise, width, tread="deckplate", frame="steel_dark", rails=True, rail="hazard", fill="steel", under=None):
     """A straight flight of stairs from the middle of its foot at (x, y, z), climbing `toward` "E", "W", "N" or "S".
-    Its collision is a slab lying up the tread noses, and a panel each side."""
+    Its collision is a slab lying up the tread noses, an upright panel each side (in steps, so nothing leans out
+    over the floor at the foot), and the space under it filled in from the foot as far as `under` metres along
+    (by default, to where there is HEADROOM to stand): a sheeted-in wedge, drawn and solid."""
     dx, dy = {"E": (1, 0), "W": (-1, 0), "N": (0, 1), "S": (0, -1)}[toward]
     yaw = {"N": 0.0, "W": 90.0, "S": 180.0, "E": -90.0}[toward]
     sx, sy = -dy, dx                                        # across the flight
@@ -331,10 +370,47 @@ def flight(p, x, y, z, toward, run, rise, width, tread="deckplate", frame="steel
     pitch = math.degrees(math.atan2(rise, run))
     length = math.hypot(run, rise)
     lsol(p, x, y, z, yaw, (-width / 2, 0.0, -0.3), (width / 2, length + 0.12, 0.0), pitch)
+    slope = rise / run
+
+    def at(a, c, h):
+        """A point a metres along the flight, c across it, h above its foot."""
+        return (x + dx * a + sx * c, y + dy * a + sy * c, z + h)
+
+    STEP = 0.5
+    # under the flight: closed in while it is too low to stand under
+    thick = 0.3 / math.cos(math.radians(pitch))
+    cut = min(run, (HEADROOM + thick) / slope) if under is None else under
     if rails:
         for side in (-1, 1):
             c = side * (width / 2 + 0.03)
-            lsol(p, x, y, z, yaw, (c - 0.04, 0.0, 0.0), (c + 0.04, length, 1.05), pitch)
+            a = 0.0
+            while a < run - 0.01:
+                b = min(run, a + STEP)
+                # down to the floor beside the closed-in part: no slot under the stringer to get a foot into
+                sol(p, at(a, c - 0.04, 0.0 if a < cut else slope * a - 0.3), at(b, c + 0.04, slope * b + 1.05))
+                a = b
+    a = STEP
+    while a < cut - 0.01:
+        b = min(cut, a + STEP)
+        sol(p, at(a, -width / 2, 0.0), at(b, width / 2, slope * a))
+        a = b
+    if BLENDER and cut > 0.6:
+        drop = 0.12                                         # the wedge's top lies just under the stringers
+        a0 = drop / slope
+        hw = width / 2 - 0.005
+        idx = p._mat(fill)
+        v = [p.bm.verts.new(q) for q in (at(a0, -hw, 0.0), at(cut, -hw, 0.0), at(cut, -hw, slope * cut - drop),
+                                         at(a0, hw, 0.0), at(cut, hw, 0.0), at(cut, hw, slope * cut - drop))]
+        for f in ((0, 1, 2), (5, 4, 3), (0, 3, 4, 1), (1, 4, 5, 2), (2, 5, 3, 0)):
+            p.bm.faces.new([v[i] for i in f]).material_index = idx
+        for side in (-1, 1):                                # a kick rail along its foot and a rib every metre: sheeting, not a slab
+            c = side * (hw + 0.012)
+            slab(p, at(a0 + 0.3, c - 0.012, 0.0), at(cut, c + 0.012, 0.11), frame, chamfer=0.2)
+            a = 1.0
+            while a < cut - 0.2:
+                slab(p, at(a - 0.02, c - 0.01, 0.11), at(a + 0.02, c + 0.01, slope * a - drop - 0.02), frame, chamfer=0.2)
+                a += 1.0
+        slab(p, at(cut - 0.03, -hw - 0.02, 0.0), at(cut + 0.03, hw + 0.02, slope * cut - drop), frame, chamfer=0.1)     # the post frame that ends it
 
 
 def prism(p, pts, x0, x1, mat):
@@ -524,6 +600,55 @@ def rack_row(p, x0, y, bays, rng, gaps=()):
                 load(p, bx + 0.75 + slot * 1.5, y, z, rng)
 
 
+def break_area(h):
+    """The break area in the south-west corner: a kitchen counter on the west wall (the coffee machine stands on it,
+    COFFEE[0]), a cupboard over it, a fridge, a table and stools on a mat. Somewhere either side can get a coffee."""
+    X = HX0
+    Y0, Y1 = -15.3, -12.5
+    SW(h, (X + 0.05, Y0, 0.1), (X + 0.75, Y1, 0.86), "enamel", chamfer=0.03)                       # the cabinets
+    slab(h, (X + 0.05, Y0 + 0.02, 0.0), (X + 0.68, Y1 - 0.02, 0.1), "steel_dark", chamfer=0.05)     # their plinth
+    sol(h, (X + 0.05, Y0, 0.0), (X + 0.75, Y1, 0.1))
+    SW(h, (X + 0.02, Y0 - 0.04, 0.86), (X + 0.8, Y1 + 0.04, 0.92), "wood", chamfer=0.2)             # the worktop
+    for k in range(4):
+        yy = Y0 + 0.35 + k * 0.7
+        slab(h, (X + 0.75, yy - 0.34, 0.14), (X + 0.762, yy + 0.34, 0.83), "enamel", chamfer=0.03)  # doors, with a handle each
+        slab(h, (X + 0.762, yy + 0.2, 0.62), (X + 0.785, yy + 0.24, 0.8), "chrome", chamfer=0.3)
+    slab(h, (X + 0.02, Y0 - 0.04, 0.92), (X + 0.045, Y1 + 0.04, 1.5), "mall_trim", chamfer=0.02)   # the splashback
+    SW(h, (X + 0.02, Y0, 1.78), (X + 0.4, Y1 - 1.0, 2.36), "enamel", chamfer=0.04)                  # the wall cupboard
+    for k in range(3):
+        yy = Y0 + 0.3 + k * 0.6
+        slab(h, (X + 0.4, yy - 0.28, 1.8), (X + 0.412, yy + 0.28, 2.34), "enamel", chamfer=0.03)
+        slab(h, (X + 0.412, yy + 0.16, 1.84), (X + 0.432, yy + 0.2, 2.0), "chrome", chamfer=0.3)
+    slab(h, (X + 0.06, Y0 + 0.1, 1.745), (X + 0.34, Y1 - 1.1, 1.78), "lamp", chamfer=0.2)           # the light under it
+    lamp("omni", (X + 0.7, (Y0 + Y1) / 2 - 0.4, 1.6), "ffe9cc", 1.5, 4.5)
+    lamp("omni", (X + 2.4, (Y0 + Y1) / 2, 2.7), "ffe2b8", 1.6, 7.0)
+    for k, yy in enumerate((Y0 + 0.22, Y0 + 0.36, Y0 + 0.31)):                                       # mugs, upside down to dry
+        xx = X + 0.3 + (0.14 if k == 2 else 0.0) + 0.1 * (k == 1)
+        h.lathe([(0, 0.0), (0.042, 0.0), (0.036, 0.09), (0, 0.09)], ("cup", "accent", "mall_trim")[k], center=(xx, yy, 0.92), seg=10)
+    slab(h, (X + 0.2, Y1 - 0.5, 0.92), (X + 0.5, Y1 - 0.14, 0.94), "steel", chamfer=0.2)            # a tray, and a jar of sugar
+    h.lathe([(0, 0), (0.05, 0), (0.05, 0.13), (0.035, 0.15), (0, 0.15)], "glass", center=(X + 0.35, Y1 - 0.32, 0.94), seg=10)
+    h.lathe([(0, 0.15), (0.04, 0.15), (0.04, 0.17), (0, 0.17)], "chrome", center=(X + 0.35, Y1 - 0.32, 0.94), seg=10)
+    SW(h, (X + 0.05, Y0 - 0.74, 0.0), (X + 0.72, Y0 - 0.04, 1.72), "enamel", chamfer=0.04)          # the fridge
+    slab(h, (X + 0.72, Y0 - 0.72, 0.06), (X + 0.735, Y0 - 0.06, 1.1), "enamel", chamfer=0.03)
+    slab(h, (X + 0.72, Y0 - 0.72, 1.13), (X + 0.735, Y0 - 0.06, 1.7), "enamel", chamfer=0.03)
+    for z0, z1 in ((0.7, 1.05), (1.18, 1.5)):
+        slab(h, (X + 0.735, Y0 - 0.16, z0), (X + 0.76, Y0 - 0.12, z1), "chrome", chamfer=0.3)
+    slab(h, (X + 0.02, Y1 + 0.5, 1.15), (X + 0.05, Y1 + 1.7, 2.05), "plywood", chamfer=0.02)        # the notice board
+    for k, (yy, zz, mat) in enumerate(((Y1 + 0.6, 1.6, "sign_light"), (Y1 + 0.95, 1.3, "hazard"), (Y1 + 1.0, 1.72, "sign_light"), (Y1 + 1.35, 1.45, "mall_trim"))):
+        slab(h, (X + 0.05, yy, zz), (X + 0.056, yy + 0.24, zz + 0.3), mat, chamfer=0.02)
+    sign(h, "BREAK AREA", (X + 0.02, (Y0 + Y1) / 2 - 0.5, 2.78), "E", 0.22, board="sign_light", ink="letter_dark", pad=0.11)
+    slab(h, (X + 1.0, Y0 - 1.2, 0.001), (X + 4.0, Y1 + 0.5, 0.014), "cushion", chamfer=0.02)        # the mat
+    tx, ty = X + 2.7, Y0 - 0.1                                                                       # a table and stools
+    h.lathe([(0, 0), (0.28, 0), (0.28, 0.04), (0.05, 0.08), (0.05, 0.7), (0.5, 0.7), (0.5, 0.75), (0, 0.75)], "steel_dark", center=(tx, ty, 0), seg=14)
+    h.lathe([(0, 0.75), (0.52, 0.75), (0.52, 0.78), (0, 0.78)], "wood", center=(tx, ty, 0), seg=14)
+    sol(h, (tx - 0.42, ty - 0.42, 0), (tx + 0.42, ty + 0.42, 0.78))
+    h.lathe([(0, 0), (0.042, 0), (0.036, 0.09), (0.03, 0.09), (0.03, 0.01), (0, 0.01)], "cup", center=(tx + 0.18, ty - 0.1, 0.78), seg=10)
+    for a in (0.3, 2.3, 4.4):
+        sx, sy = tx + 0.85 * math.cos(a), ty + 0.85 * math.sin(a)
+        h.lathe([(0, 0), (0.16, 0), (0.16, 0.03), (0.03, 0.05), (0.03, 0.44), (0.17, 0.44), (0.17, 0.5), (0, 0.5)], "accent", center=(sx, sy, 0), seg=10)
+        sol(h, (sx - 0.14, sy - 0.14, 0), (sx + 0.14, sy + 0.14, 0.5))
+
+
 def build_hall():
     h = begin("Hall")
     rng = random.Random(11)
@@ -605,8 +730,8 @@ def build_hall():
     # loads standing on the floor: cover in the lane and the aisles, never in the marked way
     for x, y, kind in ((-86.5, 2.2, "wrap"), (-85.2, 2.2, "carton"), (-80.5, 7.0, "case"), (-79.2, 7.0, "carton"), (-90.5, 7.1, "wrap"),
                        (-71.0, 6.6, "carton"), (-71.0, 7.8, "case"), (-73.5, -3.2, "wrap"), (-85.0, -4.4, "case"), (-83.7, -4.4, "carton"),
-                       (-90.5, -3.0, "carton"), (-94.5, -9.5, "wrap"), (-75.0, 13.0, "case"), (-86.0, 13.4, "carton"), (-84.7, 13.4, "wrap"),
-                       (-92.0, 15.6, "case"), (-67.5, -4.5, "carton"), (-67.5, 5.6, "wrap"), (-80.0, -13.2, "carton"), (-93.6, -15.6, "case")):
+                       (-90.5, -3.0, "carton"), (-94.5, -9.5, "wrap"), (-75.0, 13.0, "case"), (-85.2, 13.4, "carton"), (-83.9, 13.4, "wrap"),
+                       (-97.9, 15.9, "case"), (-67.5, -4.5, "carton"), (-67.5, 5.6, "wrap"), (-80.0, -13.2, "carton"), (-93.6, -15.6, "case")):
         load(h, x, y, 0.0, rng, kind)
     # the gantry over the door: a deck across the east end, stairs up from each long wall
     W(h, (MEZ_X, -HY, MEZ_Z - 0.3), (HX1, HY, MEZ_Z), "deckplate")
@@ -620,13 +745,14 @@ def build_hall():
         h.beam((MEZ_X + 0.04, a, MEZ_Z + 1.1), (MEZ_X + 0.04, b, MEZ_Z + 1.1), 0.07, 0.07, "hazard", up=UP, chamfer=0.25)
     sol(h, (MEZ_X, -15.0, MEZ_Z), (MEZ_X + 0.08, 15.0, MEZ_Z + 1.1))
     for s, name in ((1, "N"), (-1, "S")):
-        flight(h, MEZ_X - 7.0, s * 16.0, 0.0, "E", 7.0, MEZ_Z, 2.0)
+        flight(h, MEZ_X - 7.0, s * 16.0, 0.0, "E", 7.0, MEZ_Z, 2.0, under=4.07)
         for yy in (s * 16.0 - 0.9, s * 16.0 + 0.9):
             W(h, (MEZ_X - 3.0, yy - 0.07, 0.0), (MEZ_X - 2.86, yy + 0.07, MEZ_Z * 4.0 / 7.0 - 0.3), "steel")
     for x in (-62.5,):
         for y in (-13.0, -6.5, 6.5, 13.0):                                         # strip lights under the deck
             slab(h, (x - 0.8, y - 0.07, MEZ_Z - 0.38), (x + 0.8, y + 0.07, MEZ_Z - 0.31), "lamp", chamfer=0.2)
             lamp("omni", (x, y, MEZ_Z - 0.9), "e4eeff", 1.5, 7.0)
+    break_area(h)
     h.build()
     out("hall")
 
@@ -826,8 +952,8 @@ def build_street():
         st.beam((sx, a, BRIDGE_Z + 1.12), (sx, b, BRIDGE_Z + 1.12), 0.12, 0.06, "steel", up=UP, chamfer=0.25)
     for yy, a, b in ((BY0, BX0, BX1), (BY1, BX0, BX1)):
         W(st, (a, yy - 0.05, BRIDGE_Z), (b, yy + 0.05, BRIDGE_Z + 1.1), "mall_trim")
-    flight(st, BX0 - 7.6, 11.4, 0.0, "E", 7.6, BRIDGE_Z, 1.9, tread="concrete")       # north: comes up from the west
-    flight(st, BX1 + 7.6, -1.4, 0.0, "W", 7.6, BRIDGE_Z, 1.9, tread="concrete")       # south: comes up from the east
+    flight(st, BX0 - 7.6, 11.4, 0.0, "E", 7.6, BRIDGE_Z, 1.9, tread="concrete", fill="concrete")       # north: comes up from the west
+    flight(st, BX1 + 7.6, -1.4, 0.0, "W", 7.6, BRIDGE_Z, 1.9, tread="concrete", fill="concrete")       # south: comes up from the east
     sign(st, "TO SITE  >>", (BX0 - 0.06, road_y(0.0), BRIDGE_Z + 0.55), "W", 0.5, ink="letter_violet", pad=0.2)
     sign(st, "PARKSIDE CENTRE  200 m", (BX0 - 0.17, road_y(0.0), BRIDGE_Z - 0.18), "W", 0.24, board="sign_light", ink="letter_dark", pad=0.12)
     sign(st, "<<  DEPOT", (BX1 + 0.06, road_y(0.0), BRIDGE_Z + 0.55), "E", 0.42, pad=0.2)
@@ -1127,7 +1253,7 @@ def build_mall():
     for xx, a, b in ((GAL_X0, -CON, CON), (GAL_X1, -CON + 1.7, CON - 1.7)):
         m.beam((xx, a, GAL_Z + 1.12), (xx, b, GAL_Z + 1.12), 0.09, 0.05, "chrome", up=UP, chamfer=0.3)
     for s in (-1, 1):
-        flight(m, GAL_X1 + 5.5, s * (CON - 0.85), 0.0, "W", 5.5, GAL_Z, 1.5, tread="wood", frame="mall_trim", rail="chrome")
+        flight(m, GAL_X1 + 5.5, s * (CON - 0.85), 0.0, "W", 5.5, GAL_Z, 1.5, tread="wood", frame="mall_trim", rail="chrome", fill="mall_wall")
     sign(m, "LOOKWELL OPTICAL  >>", (GAL_X0 - 0.04, 0.0, GAL_Z - 0.15 + 1.0), "W", 0.34, board="sign_dark", ink="letter_mint", pad=0.14)
     # planters with benches
     island(m, 56.5, 60.5, 1.7, 3.6, rng)
@@ -1309,7 +1435,7 @@ def install_fixtures(m):
     # a lit tag under each that says whether it can be had today
     W_, H_ = BOARD_STEP * 4 + 0.3, 0.86
     plate(m, (FORK[0], BOARD_Y, BOARD_Z), "S", W_ + 0.08, H_ + 0.08, 0.0, 0.035, "chrome", chamfer=0.06)
-    plate(m, (FORK[0], BOARD_Y, BOARD_Z), "S", W_, H_, 0.0, 0.06, "sign_dark", chamfer=0.04)
+    plate(m, (FORK[0], BOARD_Y, BOARD_Z), "S", W_, H_, 0.012, 0.06, "sign_dark", chamfer=0.04)    # its back is inside the chrome one's
     for e in (-1.4, 1.4):
         m.beam((FORK[0] + e, BOARD_Y + 0.02, BOARD_Z + H_ / 2), (FORK[0] + e, BOARD_Y + 0.02, UNIT), 0.025, 0.025, "chrome", chamfer=0.3)
     fy = BOARD_Y - 0.06
@@ -1527,6 +1653,130 @@ def build_installs():
     c.build()
     out("installs")
 
+
+
+# ================================================================ the safe zones
+def gate_ends(z):
+    """Every gate of a zone as (a, b, the unit vector along it, the unit vector out of the zone)."""
+    x0, y0, x1, y1 = z["rect"]
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    out_ = []
+    for a, b in z["gates"]:
+        d = math.hypot(b[0] - a[0], b[1] - a[1])
+        u = ((b[0] - a[0]) / d, (b[1] - a[1]) / d)
+        n = (-u[1], u[0])
+        mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+        if n[0] * (mx - cx) + n[1] * (my - cy) < 0:
+            n = (-n[0], -n[1])
+        out_.append((a, b, u, n))
+    return out_
+
+
+def build_zones():
+    """Each zone's own object (Zone_v0 ...): on every open edge a painted line in the side's colour, with a second
+    thin line inside it and the side's name stencilled on the floor; a strip in the floor that the light curtain
+    rises from; a post at each end with a lit edge; and, where the way through is a door's width, a bar over it."""
+    if BLENDER:
+        kit.reset()
+    for z in ZONES:
+        p = Part("Zone_" + z["name"], (0, 0, 0))
+        paint = "zone_ops" if z["side"] == 0 else "zone_sq"
+        glow = "zone_glow_ops" if z["side"] == 0 else "zone_glow_sq"
+        words = "OPS ONLY" if z["side"] == 0 else "STATUS QUO ONLY"
+        posts = {}
+        for a, b, u, n in gate_ends(z):
+            length = math.hypot(b[0] - a[0], b[1] - a[1])
+            along_x = abs(u[0]) > 0.5
+
+            def band(c0, c1, w0, w1, z0, z1, mat, chamfer=None, a=a, u=u, n=n):
+                """A bar along the gate from c0 to c1 metres, w0 to w1 metres outward of its line."""
+                xs = [a[0] + u[0] * c + n[0] * w for c in (c0, c1) for w in (w0, w1)]
+                ys = [a[1] + u[1] * c + n[1] * w for c in (c0, c1) for w in (w0, w1)]
+                lo, hi = (min(xs), min(ys), z0), (max(xs), max(ys), z1)
+                if chamfer is None:
+                    box(p, lo, hi, mat)
+                else:
+                    slab(p, lo, hi, mat, chamfer)
+            band(0.0, length, -0.12, 0.12, 0.001, PAINT_Z, paint)                    # the line
+            band(0.0, length, -0.36, -0.30, 0.001, PAINT_Z, paint)                   # and a thin one inside it
+            k = 0.3
+            while k < length - 0.3:                                                   # ticks between them
+                band(k, k + 0.12, -0.30, -0.12, 0.001, PAINT_Z, paint)
+                k += 0.6
+            band(0.1, length - 0.1, -0.045, 0.045, 0.0, 0.02, "steel_dark", 0.3)      # the strip in the floor
+            band(0.14, length - 0.14, -0.014, 0.014, 0.018, 0.024, glow, 0.2)
+            size = 0.26 if length > 4.0 else 0.2
+            tw, th = text(p, words, paint, (0, 0, 0), "S", size, flat=True, measure=True) if BLENDER else (1.0, 0.2)
+            mx, my = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
+            back = (0.62 + th / 2) if along_x else (0.62 + tw / 2)
+            text(p, words, paint, (mx - n[0] * back, my - n[1] * back, 0.002), "S", size, depth=0.01, flat=True)
+            for end, s in ((a, 1), (b, -1)):
+                key = (round(end[0], 2), round(end[1], 2))
+                corner = sum(1 for g in z["gates"] for e in g if (round(e[0], 2), round(e[1], 2)) == key) > 1
+                px, py = (end[0], end[1]) if corner else (end[0] + u[0] * s * 0.09, end[1] + u[1] * s * 0.09)
+                if key not in posts:
+                    posts[key] = (px, py)
+                    slab(p, (px - 0.13, py - 0.13, 0.0), (px + 0.13, py + 0.13, 0.035), "steel_dark", chamfer=0.25)
+                    p.beam((px, py, 0.03), (px, py, GATE_H), 0.14, 0.14, "steel_dark", w2=0.1, h2=0.1, chamfer=0.25, ends=0.9)
+                    p.beam((px, py, GATE_H), (px, py, GATE_H + 0.06), 0.11, 0.11, glow, chamfer=0.3, ends=0.7)
+                    sol(p, (px - 0.08, py - 0.08, 0.0), (px + 0.08, py + 0.08, GATE_H))
+                px, py = posts[key]                                                   # its lit edge, looking down this gate
+                lx, ly = px + u[0] * s * 0.062, py + u[1] * s * 0.062
+                p.beam((lx, ly, 0.3), (lx, ly, GATE_H - 0.25), 0.03, 0.03, glow, chamfer=0.3, ends=0.8)
+            if length <= 3.3:                                                         # a door's width: a bar over the top
+                (ax, ay), (bx, by) = posts[(round(a[0], 2), round(a[1], 2))], posts[(round(b[0], 2), round(b[1], 2))]
+                p.beam((ax, ay, GATE_H - 0.05), (bx, by, GATE_H - 0.05), 0.1, 0.1, "steel_dark", up=UP, chamfer=0.25, ends=0.9)
+                p.beam((ax + u[0] * 0.1, ay + u[1] * 0.1, GATE_H - 0.108), (bx - u[0] * 0.1, by - u[1] * 0.1, GATE_H - 0.108), 0.03, 0.02, glow, up=UP, chamfer=0.3)
+                sol(p, (min(ax, bx) - 0.05, min(ay, by) - 0.05, GATE_H - 0.1), (max(ax, bx) + 0.05, max(ay, by) + 0.05, GATE_H))
+        p.build()
+    out("zones")
+
+
+# ============================================================== the coffee machine
+def build_coffee():
+    """A bean-to-cup machine for a counter top: front toward -Y, origin under the middle of its base. Three objects:
+    Machine; Cup (the cup under the spouts: hidden while the next one brews); Light (the ready light on its front)."""
+    if not BLENDER:
+        return
+    kit.reset()
+    m = Part("Machine", (0, 0, 0))
+    slab(m, (-0.2, -0.25, 0.0), (0.2, 0.23, 0.05), "sign_dark", chamfer=0.12)                     # the base and drip tray
+    slab(m, (-0.16, -0.235, 0.05), (0.16, -0.035, 0.06), "chrome", chamfer=0.2)
+    for k in range(7):
+        xx = -0.135 + k * 0.045
+        slab(m, (xx - 0.008, -0.225, 0.06), (xx + 0.008, -0.045, 0.064), "steel_dark", chamfer=0.3)
+    slab(m, (-0.2, -0.03, 0.05), (0.2, 0.23, 0.36), "sign_dark", chamfer=0.06)                    # the column behind the cup
+    slab(m, (-0.17, -0.036, 0.07), (0.17, -0.03, 0.33), "chrome", chamfer=0.05)
+    slab(m, (-0.205, -0.215, 0.335), (0.205, 0.235, 0.6), "enamel", chamfer=0.1)                   # the head
+    slab(m, (-0.207, -0.217, 0.335), (0.207, 0.237, 0.365), "chrome", chamfer=0.1)
+    slab(m, (-0.207, -0.217, 0.575), (0.207, 0.237, 0.6), "sign_dark", chamfer=0.1)
+    slab(m, (-0.12, -0.222, 0.42), (0.12, -0.213, 0.55), "screen", chamfer=0.08)                   # its screen, and what it offers
+    for k, xx in enumerate((-0.07, 0.0, 0.07)):
+        m.lathe([(0, -0.003), (0.022, -0.003), (0.022, 0.0), (0, 0.0)], "glow" if k == 1 else "enamel", center=(xx, -0.222, 0.485), axis="Y", seg=12)
+    slab(m, (-0.055, -0.17, 0.27), (0.055, -0.07, 0.336), "chrome", chamfer=0.25)                  # the spout block and its two nozzles
+    for xx in (-0.022, 0.022):
+        m.lathe([(0.0, 0.0), (0.009, 0.0), (0.011, 0.035), (0.0, 0.035)], "steel_dark", center=(xx, -0.12, 0.236), seg=8)
+    slab(m, (-0.15, -0.02, 0.6), (0.15, 0.2, 0.76), "glass", chamfer=0.08)                         # the hopper, and the beans in it
+    slab(m, (-0.142, -0.012, 0.6), (0.142, 0.192, 0.69), "coffee", chamfer=0.1)
+    for k in range(9):
+        m.sphere(0.03, "coffee", center=(-0.1 + 0.1 * (k % 3), 0.02 + 0.07 * (k // 3), 0.69), scale=(1, 1.3, 0.6), steps=5)
+    slab(m, (-0.16, -0.03, 0.76), (0.16, 0.21, 0.785), "sign_dark", chamfer=0.2)
+    m.sphere(0.02, "chrome", center=(0.0, 0.09, 0.79), steps=6)
+    m.beam((0.165, -0.12, 0.34), (0.185, -0.17, 0.13), 0.014, 0.014, "chrome", chamfer=0.3)        # the steam wand
+    m.sphere(0.012, "steel_dark", center=(0.186, -0.172, 0.125), steps=5)
+    for sx in (-1, 1):                                                                             # a vent each side
+        for k in range(4):
+            slab(m, (sx * 0.2 - 0.004, 0.02, 0.12 + k * 0.05), (sx * 0.2 + 0.004, 0.18, 0.14 + k * 0.05), "steel_dark", chamfer=0.3)
+    m.build()
+    c = Part("Cup", (0.0, -0.12, 0.064))
+    c.lathe([(0, 0.0), (0.03, 0.0), (0.041, 0.1), (0.036, 0.1), (0.027, 0.008), (0, 0.008)], "cup", center=(0.0, -0.12, 0.064), seg=14)
+    c.lathe([(0, 0.084), (0.0345, 0.084)], "coffee", center=(0.0, -0.12, 0.064), seg=14)
+    c.lathe([(0.0335, 0.03), (0.0395, 0.075), (0.0415, 0.075), (0.0355, 0.03)], "carton", center=(0.0, -0.12, 0.064), seg=14, closed=True)
+    c.build()
+    li = Part("Light", (0.0, -0.22, 0.392))
+    slab(li, (-0.035, -0.223, 0.386), (0.035, -0.214, 0.398), "ready", chamfer=0.3)
+    li.build()
+    out("coffee_machine")
 
 
 # =================================================================== the backdrop
@@ -1944,14 +2194,17 @@ def build_cars():
 ONLY = os.environ.get("DELIVERY_ONLY", "")      # DELIVERY_ONLY=truck (or mall, installs, ...) rebuilds just that file
 if BLENDER and ONLY:
     {"hall": build_hall, "yard": build_yard, "street": build_street, "mall": build_mall, "installs": build_installs,
-     "backdrop": build_backdrop, "truck": build_truck, "crate": build_crate, "cars": build_cars}[ONLY]()
+     "backdrop": build_backdrop, "truck": build_truck, "crate": build_crate, "cars": build_cars,
+     "zones": build_zones, "coffee": build_coffee}[ONLY]()
 else:
     build_hall()
     build_yard()
     build_street()
     build_mall()
     build_installs()
+    build_zones()
     if BLENDER:
+        build_coffee()
         build_backdrop()
         build_truck()
         build_crate()

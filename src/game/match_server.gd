@@ -6,6 +6,7 @@ extends RefCounted
 ## Lives inside game.gd on the hosting peer only. It never touches visuals.
 
 const Objectives := preload("res://src/game/objectives.gd")
+const SafeZones := preload("res://src/game/safe_zones.gd")
 const Weapons := preload("res://src/weapons/weapons.gd")
 const RocketPath := preload("res://src/weapons/rocket_path.gd")
 
@@ -71,6 +72,7 @@ var pink_after_damage := 16
 var last: Dictionary = {}       # peer id -> { pos, yaw, pitch, flags, msec, speed }
 var players: Dictionary = {}    # peer id -> per-player state (see state())
 var objectives: RefCounted            ## the objective mode being played, or null (see objectives.gd)
+var zones: RefCounted                 ## the safe zones round the spawn areas, on a level that has them, or null (see safe_zones.gd)
 var pickups: Dictionary = {}    # pickup id -> { kind, pos, lens_hp, worn_s, home }
 var _homes: Array = []          # level-placed pickups: [{ kind, pos, respawn_at }]
 var _next_pickup_id := 1
@@ -94,15 +96,29 @@ var round_ends_msec := 0
 var lobby := false               ## nobody plays yet: sides are being picked
 var _closing := false
 var scan_ms := 3600              ## the kiosk's eye scan: six meridians, twice round
-var scan_result_ms := 2200       ## how long its reading stays up before the chart
+var scan_result_ms := 2200       ## how long its reading stays up before the verdict
 ## The kiosk's known fault: one start in three, the screen goes blue (no signal) and somebody has to
 ## open the cabinet and push the HDMI lead back in. station -> {state, fixer, until}; and the stations
 ## that have just been fixed, which then work once for certain.
 var hdmi_fault := 0.33
 var net_fault := 0.33            ## and one in three, the internet is too slow: turn the aerial, low data mode
-const FAULT_SLOW := 4            ## too slow, aerial not yet turned
-const FAULT_AERIAL := 5          ## somebody is turning it
-const FAULT_LOWDATA := 6         ## aerial turned: low data mode still to switch on
+const FAULT_SLOW := 4            ## too slow, the antennas not yet adjusted
+const FAULT_AERIAL := 5          ## somebody is adjusting them (see _tick_antenna)
+const FAULT_LOWDATA := 6         ## both antennas locked: low data mode still to switch on
+## The two antenna prongs on each kiosk's roof: station -> [degrees, degrees], + is tilted outward.
+## They stay where they were left. A slow kiosk has a hidden best angle for each; the fixer tilts one
+## prong at a time and holds it still near that angle to lock it.
+var antennas: Dictionary = {}
+const ANT_MIN := -20.0
+const ANT_MAX := 65.0
+const ANT_BAND := 4.5            ## degrees either side of the best angle that will lock
+const ANT_HOLD_MS := 1000        ## held still in the band this long: locked
+const ANT_SLOW := 12.0           ## degrees a second as the key goes down, so a tap is a nudge
+const ANT_FAST := 45.0           ## and once it has been held for ANT_RAMP_S
+const ANT_RAMP_S := 0.5
+const ANT_WIDTH := 14.0          ## how many degrees off before most of a prong's signal is gone
+const ANT_APART := 25.0          ## the best angle is at least this far from where the prong stands
+const ANT_SEND_MS := 70          ## everybody is told the angles about fourteen times a second
 var hdmi_fix_ms := 3000
 var faults: Dictionary = {}
 var _fixed: Dictionary = {}
@@ -150,10 +166,15 @@ func setup(p_game: Node3D, args: Dictionary) -> void:
 		_jump = str(args.get("payload-stage", ""))
 		objectives = Objectives.new()
 		objectives.setup(self, game)
+	zones = SafeZones.make(self, game)
 	for point: Dictionary in game.level.pickup_points():
-		if Net.twist() == "bare" and point["kind"] in [&"glasses", &"contacts"]:
+		if point["kind"] == &"eyedrops":
+			# Eye drops are out of the game. Where they lay there are bifocals now: a pickup of their own.
+			point = point.duplicate()
+			point["kind"] = &"bifocals"
+		if Net.twist() == "bare" and point["kind"] in [&"glasses", &"contacts", &"bifocals"]:
 			continue
-		if objectives != null and objectives.mode == "specs" and point["kind"] in [&"glasses", &"contacts", &"prk", &"lasik", &"eyedrops", &"clarity"]:
+		if objectives != null and objectives.mode == "specs" and point["kind"] in [&"glasses", &"contacts", &"bifocals", &"prk", &"lasik", &"eyedrops", &"clarity"]:
 			continue          # one good pair, and nothing else for the eyes
 		if point["kind"] == &"clarity":
 			_homes.append({"kind": point["kind"], "pos": point["pos"], "respawn_at": Time.get_ticks_msec() + clarity_first_ms})
@@ -255,12 +276,30 @@ func request_side(id: int, who: int, side: int) -> void:
 	Net.set_team(who, side)
 
 
+## The host adds a robot to a side (by +1) or takes one off it (-1); or sets how good they all are.
+var _sides_by_hand := false
+func request_bot(id: int, side: int, by: int) -> void:
+	if not lobby or id != 1 or game.bots == null or side < 0 or side > 1:
+		return
+	if (game.bots.add_to(side) if by > 0 else game.bots.remove_from(side)):
+		_sides_by_hand = true
+		Net.settings["bots"] = game.bots.bots.size()
+		Net.push_roster()
+
+
+func request_tier(id: int, tier_name: String) -> void:
+	if not lobby or id != 1 or game.bots == null:
+		return
+	Net.settings["bot_tier"] = tier_name
+	game.bots.set_tier(tier_name)
+
+
 func request_start(id: int) -> void:
 	if not lobby or id != 1:
 		return
 	lobby = false
-	if game.bots != null:
-		game.bots.even_sides()
+	if game.bots != null and not _sides_by_hand:
+		game.bots.even_sides()          # the sides the host set by hand are left as they are
 	_start_round(Time.get_ticks_msec())
 
 
@@ -443,6 +482,8 @@ func tick(delta: float) -> void:
 	_tick_outbreak(now)
 	if objectives != null:
 		objectives.tick(now, delta)
+	if zones != null:
+		zones.tick(now)
 	_tick_rockets(delta)
 	_tick_bolts(delta)
 	props.tick()
@@ -496,13 +537,12 @@ func tick(delta: float) -> void:
 			if pos.distance_to(kiosk) > EXAM_LEAVE:
 				_end_exam(id, s, 3)
 			elif int(s["exam"].get("phase", 2)) == 0 and now >= int(s["exam"]["until"]):
-				# The eye scanner has gone round: it reports the eyes it measured, then the chart comes up.
+				# The eye scanner has gone round: it reports the eyes it measured, and then the verdict.
 				s["exam"]["phase"] = 1
 				s["exam"]["until"] = now + scan_result_ms
 				game.send_to(id, &"_ev_scan", [1, s["exam"]["station"], s["rx"], 0.0])
 			elif int(s["exam"].get("phase", 2)) == 1 and now >= int(s["exam"]["until"]):
-				s["exam"]["phase"] = 2
-				game.send_to(id, &"_ev_exam", [0, s["exam"]["station"], 0, 0, s["exam"]["lines"][0]])
+				_pass_exam(id, s)
 		# Contacts: safe for a while, then the cornea starves until they come out.
 		if s["aid"] == &"contacts":
 			s["worn_s"] += delta
@@ -562,6 +602,8 @@ func _respawn(id: int, s: Dictionary, now: int) -> void:
 		spawn = objectives.spawn_for(id)
 	elif Net.teams_on() and not Net.outbreak() and Net.team_of(id) >= 0:
 		spawn = _side_spawn(Net.team_of(id))
+	if zones != null:
+		spawn = zones.spawn_for(id, spawn)       # each side comes back inside its own safe zone
 	var yaw := spawn.basis.get_euler().y
 	# Record the spawn as their position so the move check accepts the jump.
 	last[id] = {"pos": spawn.origin, "yaw": yaw, "pitch": 0.0, "flags": 0, "msec": now, "speed": 0.0}
@@ -611,6 +653,8 @@ func _sync_each() -> void:
 		for station: int in faults:
 			var shown: int = {FAULT_FIXING: FAULT_OPEN, FAULT_AERIAL: FAULT_SLOW}.get(int(faults[station]["state"]), int(faults[station]["state"]))
 			game.send_to(id, &"_ev_kiosk", [station, shown, 0, 0.0])
+		for station: int in antennas:
+			game.send_to(id, &"_ev_antenna", _antenna_args(station))
 		for other: int in players:
 			var o: Dictionary = players[other]
 			if o["pink"]:
@@ -1210,6 +1254,8 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 		return
 	if attacker != 0 and Time.get_ticks_msec() < int(v.get("safe_until", 0)):
 		return            # just back on their feet
+	if zones != null and zones.blocks(attacker, victim):
+		return            # one of them is in their side's safe zone
 	if Net.same_team(attacker, victim) and not bool(Net.settings.get("friendly_fire", false)):
 		return            # no friendly fire: not damage, not conditions
 	if Net.twist() == "oneshot" and attacker != 0 and attacker != victim:
@@ -1252,7 +1298,7 @@ func damage(victim: int, amount: int, attacker: int, weapon_id: StringName, cond
 			_end_exam(victim, v, 3)
 		v["armor"] = 0
 		v["alive"] = false
-		v["respawn_at"] = Time.get_ticks_msec() + RESPAWN_MS
+		v["respawn_at"] = Time.get_ticks_msec() + (SafeZones.respawn_ms(Net.team_of(victim)) if zones != null else RESPAWN_MS)
 		v["reload_done"] = 0
 		_set_aid(victim, &"", 0, 0.0, &"")       # death wipes everything
 		v["weapons"] = _spawn_loadout()
@@ -1446,6 +1492,9 @@ func request_interact(id: int, station: int) -> void:
 		faults[station] = {"state": what, "fixer": 0, "until": 0}
 		_tap("kiosk", {"station": station, "what": "no signal" if what == FAULT_BLUE else "slow internet"})
 		game.broadcast(&"_ev_kiosk", [station, what, id, 0.0])
+		if what == FAULT_SLOW:
+			_antenna_begin(station, faults[station])
+			game.broadcast(&"_ev_antenna", _antenna_args(station))
 		return
 	_fixed.erase(station)
 	var lines := PackedStringArray()
@@ -1455,9 +1504,10 @@ func request_interact(id: int, station: int) -> void:
 		pool.shuffle()
 		var line := "".join(PackedStringArray(pool.slice(0, EXAM_PER_LINE)))
 		lines.append(line)
-	# First the eye scanner (see kiosk.gd): the red light goes round the six meridians, twice.
-	s["exam"] = {"station": station, "lines": lines, "line": 0, "idx": 0, "phase": 0, "until": Time.get_ticks_msec() + scan_ms}
-	game.send_to(id, &"_ev_scan", [0, station, s["rx"], scan_ms / 1000.0])
+	# Visual acuity first: four lines of four letters, a whole line at a time (phase 2). Then the eye
+	# scanner (phase 0: the red light goes round the six meridians, twice) and its reading (phase 1).
+	s["exam"] = {"station": station, "lines": lines, "line": 0, "idx": 0, "typed": "", "phase": 2, "until": 0}
+	game.send_to(id, &"_ev_exam", [0, station, 0, 0, lines[0]])
 
 
 ## E at a kiosk with no picture: open it up, then push the HDMI lead home (stay by it while you do).
@@ -1469,8 +1519,9 @@ func _service(id: int, station: int) -> void:
 	elif f["state"] == FAULT_SLOW:
 		f["state"] = FAULT_AERIAL
 		f["fixer"] = id
-		f["until"] = Time.get_ticks_msec() + hdmi_fix_ms
-		game.broadcast(&"_ev_kiosk", [station, FAULT_AERIAL, id, hdmi_fix_ms / 1000.0])
+		_antenna_begin(station, f)
+		game.broadcast(&"_ev_kiosk", [station, FAULT_AERIAL, id, 0.0])
+		game.broadcast(&"_ev_antenna", _antenna_args(station))
 	elif f["state"] == FAULT_LOWDATA and Time.get_ticks_msec() >= int(f["until"]):
 		faults.erase(station)
 		_fixed[station] = true
@@ -1495,10 +1546,14 @@ func _tick_faults(now: int) -> void:
 		if not there:
 			f["state"] = FAULT_SLOW if aerial else FAULT_OPEN          # they walked off or went down: not done
 			game.broadcast(&"_ev_kiosk", [station, f["state"], who, 0.0])
-		elif aerial and now >= int(f["until"]):
-			f["state"] = FAULT_LOWDATA
-			f["until"] = now + 400           # a beat, so one press is not two
-			game.broadcast(&"_ev_kiosk", [station, FAULT_LOWDATA, who, 0.0])
+			if aerial:
+				game.broadcast(&"_ev_antenna", _antenna_args(station))
+		elif aerial:
+			if _tick_antenna(station, f, now):
+				f["state"] = FAULT_LOWDATA
+				f["until"] = now + 400           # a beat, so one press is not two
+				game.broadcast(&"_ev_kiosk", [station, FAULT_LOWDATA, who, 0.0])
+				game.broadcast(&"_ev_antenna", _antenna_args(station))
 		elif now >= int(f["until"]):
 			faults.erase(station)
 			_fixed[station] = true
@@ -1513,32 +1568,143 @@ func exam_key(id: int, letter: String) -> void:
 	if s["exam"].is_empty() or letter.length() != 1 or int(s["exam"].get("phase", 2)) != 2:
 		return
 	var e: Dictionary = s["exam"]
-	var want: String = e["lines"][e["line"]][e["idx"]]
-	if letter.to_upper() != want:
-		_end_exam(id, s, 2)          # one misread fails
+	# The whole line is on the screen; its four letters are typed in order, left to right. "<" rubs
+	# the last one out, until the fourth is in: then the line passes or fails as a whole.
+	var typed: String = e["typed"]
+	if letter == "<":
+		typed = typed.substr(0, maxi(0, typed.length() - 1))
+	elif EXAM_LETTERS.contains(letter.to_upper()):
+		typed += letter.to_upper()
+	else:
 		return
-	e["idx"] = int(e["idx"]) + 1
-	if int(e["idx"]) >= EXAM_PER_LINE:
+	e["typed"] = typed
+	e["idx"] = typed.length()
+	if typed.length() >= EXAM_PER_LINE:
+		if typed != str(e["lines"][e["line"]]):
+			_end_exam(id, s, 2)          # one misread in a line fails it, and a failed line fails the test
+			return
+		e["typed"] = ""
 		e["idx"] = 0
 		e["line"] = int(e["line"]) + 1
 	if int(e["line"]) >= EXAM_LINES:
-		# Pass: full heal, a full set of armor, and a proper prescription: whatever
-		# is being worn is remade to the player's own numbers, cylinder included.
-		s["hp"] = MAX_HP
-		s["armor"] = ARMOR_MAX
-		if s["aid"] == &"glasses" or s["aid"] == &"contacts":
-			s["lens_power"] = float(s["rx"][0])
-			game.send_to(id, &"_ev_lens", [s["lens_power"], true])
-		if not Net.outbreak():
-			_cure_pink(id, s, &"exam", PINK_IMMUNITY_MS)       # in an outbreak nothing clears it
-		score(id)["exams"] += 1
-		game.broadcast(&"_ev_scores", [scores])
-		if objectives != null:
-			objectives.exam_passed(id, int(e["station"]))
-		_end_exam(id, s, 1)
-		game.send_to(id, &"_ev_vitals", [s["hp"], s["armor"]])
+		# All four lines read. Now the eye scanner; the verdict comes with its reading (see tick).
+		e["phase"] = 0
+		e["until"] = Time.get_ticks_msec() + scan_ms
+		game.send_to(id, &"_ev_scan", [0, e["station"], s["rx"], scan_ms / 1000.0])
 		return
 	game.send_to(id, &"_ev_exam", [0, e["station"], e["line"], e["idx"], e["lines"][e["line"]]])
+
+
+## Pass: full heal, a full set of armor, and a proper prescription: whatever
+## is being worn is remade to the player's own numbers, cylinder included.
+func _pass_exam(id: int, s: Dictionary) -> void:
+	var station: int = s["exam"]["station"]
+	s["hp"] = MAX_HP
+	s["armor"] = ARMOR_MAX
+	if s["aid"] == &"glasses" or s["aid"] == &"contacts":
+		s["lens_power"] = float(s["rx"][0])
+		game.send_to(id, &"_ev_lens", [s["lens_power"], true])
+	if not Net.outbreak():
+		_cure_pink(id, s, &"exam", PINK_IMMUNITY_MS)       # in an outbreak nothing clears it
+	score(id)["exams"] += 1
+	game.broadcast(&"_ev_scores", [scores])
+	if objectives != null:
+		objectives.exam_passed(id, station)
+	_end_exam(id, s, 1)
+	game.send_to(id, &"_ev_vitals", [s["hp"], s["armor"]])
+
+
+# ---- the antennas (the slow-internet fix) ---------------------------------------
+
+## A slow kiosk gets a best angle for each prong, well away from where the prong stands now.
+func _antenna_begin(station: int, f: Dictionary) -> void:
+	if not antennas.has(station):
+		antennas[station] = [0.0, 0.0]
+	if not f.has("ant"):
+		var sweet: Array = []
+		for i in 2:
+			var stands: float = antennas[station][i]
+			var best := randf_range(ANT_MIN + 6.0, ANT_MAX - 6.0)
+			for attempt in 40:
+				if absf(best - stands) >= ANT_APART:
+					break
+				best = randf_range(ANT_MIN + 6.0, ANT_MAX - 6.0)
+			sweet.append(best)
+		f["ant"] = {"sweet": sweet, "locked": 0}
+	var a: Dictionary = f["ant"]
+	a["prong"] = 1 if (int(a["locked"]) & 1) != 0 else 0
+	a["dir"] = 0
+	a["held_s"] = 0.0
+	a["hold"] = 0.0
+	a["t"] = Time.get_ticks_msec()
+	a["send"] = 0
+
+
+## The fixer's hand on the prong being adjusted: -1 tilts it inward, 1 outward, 0 lets it be; 2 is
+## stepping away from the job (it stays as it is, and anybody can take it up again).
+func antenna_turn(id: int, dir: int) -> void:
+	for station: int in faults:
+		var f: Dictionary = faults[station]
+		if int(f["state"]) != FAULT_AERIAL or int(f["fixer"]) != id:
+			continue
+		if dir == 2:
+			f["state"] = FAULT_SLOW
+			game.broadcast(&"_ev_kiosk", [station, FAULT_SLOW, id, 0.0])
+			game.broadcast(&"_ev_antenna", _antenna_args(station))
+		else:
+			f["ant"]["dir"] = clampi(dir, -1, 1)
+		return
+
+
+## Moves the prong in hand, counts how long it has been still in the band, locks it and passes on to
+## the other. True when both are locked.
+func _tick_antenna(station: int, f: Dictionary, now: int) -> bool:
+	var a: Dictionary = f["ant"]
+	var dt := clampf((now - int(a["t"])) / 1000.0, 0.0, 0.1)
+	a["t"] = now
+	var prong: int = a["prong"]
+	var angles: Array = antennas[station]
+	var dir: int = a["dir"]
+	var gap: float = float(a["sweet"][prong]) - float(angles[prong])
+	if int(f["fixer"]) < 0:
+		dir = 0 if absf(gap) < 2.0 else int(signf(gap))      # a robot goes straight to it, at the nudging speed
+		a["held_s"] = 0.0
+	a["held_s"] = (float(a["held_s"]) + dt) if dir != 0 else 0.0
+	var speed := lerpf(ANT_SLOW, ANT_FAST, clampf(float(a["held_s"]) / ANT_RAMP_S, 0.0, 1.0))
+	angles[prong] = clampf(float(angles[prong]) + dir * speed * dt, ANT_MIN, ANT_MAX)
+	gap = float(a["sweet"][prong]) - float(angles[prong])
+	# It has to be let go of, and stay, in the band: sweeping through it locks nothing.
+	a["hold"] = (float(a["hold"]) + dt * 1000.0 / ANT_HOLD_MS) if (dir == 0 and absf(gap) <= ANT_BAND) else 0.0
+	if float(a["hold"]) >= 1.0:
+		a["locked"] = int(a["locked"]) | (1 << prong)
+		a["hold"] = 0.0
+		a["dir"] = 0
+		a["held_s"] = 0.0
+		a["send"] = 0
+		if int(a["locked"]) == 3:
+			return true
+		a["prong"] = 1 - prong
+	if now >= int(a["send"]):
+		a["send"] = now + ANT_SEND_MS
+		game.broadcast(&"_ev_antenna", _antenna_args(station))
+	return false
+
+
+## What _ev_antenna is sent: station, the two angles, the signal in dBm, how far the prong in hand is
+## toward locking (0..1), which prong that is (-1: nobody is at it), and a bit for each one locked.
+## The signal is each prong's share, falling away with its distance from its best angle, plus the
+## wander any radio link has: the figure has to be watched for a moment, not read off in passing.
+func _antenna_args(station: int) -> Array:
+	var angles: Array = antennas.get(station, [0.0, 0.0])
+	if not faults.has(station) or not faults[station].has("ant"):
+		return [station, angles[0], angles[1], -57.0, 0.0, -1, 3]         # a kiosk that is working
+	var f: Dictionary = faults[station]
+	var a: Dictionary = f["ant"]
+	var dbm := -96.0
+	for i in 2:
+		dbm += 20.0 * exp(-pow((float(angles[i]) - float(a["sweet"][i])) / ANT_WIDTH, 2.0))
+	dbm += 1.1 * sin(Time.get_ticks_msec() * 0.0031 + station) + randf_range(-0.9, 0.9)
+	return [station, angles[0], angles[1], dbm, a["hold"], a["prong"] if int(f["state"]) == FAULT_AERIAL else -1, a["locked"]]
 
 
 ## outcome: 1 passed, 2 failed, 3 cancelled.
@@ -1607,7 +1773,7 @@ func _set_aid(id: int, kind: StringName, lens_hp: int, worn_s: float, reason: St
 func _add_pickup(kind: StringName, pos: Vector3, lens_hp: int, worn_s: float, home: int, power: float = NAN) -> void:
 	var pid := _next_pickup_id
 	_next_pickup_id += 1
-	if kind != &"glasses" and kind != &"contacts":
+	if kind != &"glasses" and kind != &"contacts" and kind != &"bifocals":
 		power = 0.0
 	elif is_nan(power):
 		power = _shelf_power()
@@ -1676,7 +1842,8 @@ func _try_pickups(id: int, s: Dictionary, pos: Vector3, now: int) -> void:
 			if id < 0 and kind == &"contacts" and float(p["worn_s"]) > contacts_safe_s - 15.0:
 				continue          # a robot never puts back a pair it would have to take straight out
 			_take_pickup(pid, now)
-			_set_aid(id, kind, p["lens_hp"], p["worn_s"], &"fitted", p["power"])
+			game.send_to(id, &"_ev_multifocal", [kind == &"bifocals"])      # said first: the fitting reads it
+			_set_aid(id, &"glasses" if kind == &"bifocals" else kind, p["lens_hp"], p["worn_s"], &"fitted", p["power"])
 			if objectives != null and objectives.mode == "specs":
 				game.send_to(id, &"_ev_lens", [float(s["rx"][0]), true])       # the one good pair suits whoever wears it
 			return

@@ -412,7 +412,7 @@ void fragment() {
 	// all but invisible over anything dark.
 	c *= 1.0 - murk * smoothstep(0.08, 0.55, dot(c, vec3(0.2126, 0.7152, 0.0722)));
 
-	c = mix(c, vec3(1.6), dazzle);
+	c = mix(c, vec3(1.25), dazzle * dazzle * 0.78);      // a hard glare that leaves the scene just readable, not a blank white screen
 
 	if (patch_l + patch_r > 0.001) {
 		// One eye covered. What is left is the other eye's field: all of its own side, and across

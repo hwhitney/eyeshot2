@@ -62,6 +62,12 @@ var force_active := false
 var frozen := false
 ## Set by the game: a heavy weapon with its barrels turning slows the walk.
 var speed_scale := 1.0
+## A coffee from a machine (see prop_server.gd, &"coffee"): seconds of it left. Quicker on the feet, breath
+## back sooner, and hands that will not keep still.
+var boost_left := 0.0
+const BOOST_SPEED := 1.2
+const BOOST_REGEN := 1.6
+const BOOST_JITTER := 0.0022          # radians the aim wanders, either way
 ## Above zero the walk has weight: speed is eased toward at this many m/s2 (and away at half of it),
 ## with no sprint, crouch or slide. Pulling the kiosk and riding a pallet jack set it every frame.
 var glide := 0.0
@@ -158,7 +164,7 @@ func _physics_process(delta: float) -> void:
 			speed = SPRINT_SPEED
 		if squinting:
 			speed *= SQUINT_SPEED_FACTOR
-		speed *= speed_scale
+		speed *= speed_scale * (BOOST_SPEED if boost_left > 0.0 else 1.0)
 		# Held ALT: a slow, even walk, for lining things up and for moving a load without jerking it.
 		walking = active and Input.is_action_pressed(&"walk") and not sliding
 		if vehicle_top > 0.0:
@@ -178,7 +184,7 @@ func _physics_process(delta: float) -> void:
 				else:
 					horizontal += push * thrust * delta
 			horizontal *= maxf(0.0, 1.0 - (VEH_DRAG_DRIVE if driven else VEH_DRAG_COAST / inertia) * delta)
-			horizontal = horizontal.limit_length(vehicle_top / (1.0 + vehicle_load * VEH_LOAD_TOP))
+			horizontal = horizontal.limit_length(vehicle_top / (1.0 + vehicle_load * VEH_LOAD_TOP) * (0.55 if walking else 1.0))
 		elif walking and glide <= 0.0:
 			horizontal = horizontal.move_toward(wish * RUN_SPEED * WALK_FACTOR * speed_scale, WALK_ACCEL * delta)
 		elif glide > 0.0:
@@ -286,7 +292,8 @@ func _update_sprint(active: bool, grounded: bool, input: Vector2, delta: float) 
 func _update_stamina(delta: float) -> void:
 	_regen_wait = maxf(0.0, _regen_wait - delta)
 	if _regen_wait <= 0.0:
-		stamina = minf(STAMINA_MAX, stamina + STAMINA_REGEN * delta)
+		stamina = minf(STAMINA_MAX, stamina + STAMINA_REGEN * (BOOST_REGEN if boost_left > 0.0 else 1.0) * delta)
+	boost_left = maxf(0.0, boost_left - delta)
 
 
 func _spend(amount: float) -> void:
@@ -324,6 +331,11 @@ func _update_view(delta: float) -> void:
 	camera.rotation.x = view_kick + sin(_sway_clock * 1.31 + 1.0) * 0.0042 * drift + sin(_sway_clock * 53.0) * 0.016 * shudder
 	camera.rotation.y = (sin(_sway_clock * 0.83) * 0.0058 + sin(_sway_clock * 2.3) * 0.0012) * drift + sin(_sway_clock * 41.0 + 1.7) * 0.013 * shudder
 	camera.rotation.z = sin(_sway_clock * 34.0 + 0.6) * 0.010 * shudder
+	if boost_left > 0.0:
+		# coffee hands: a small quick tremor on the aim, fading out over its last two seconds
+		var shake := BOOST_JITTER * minf(1.0, boost_left * 0.5)
+		camera.rotation.x += (sin(_sway_clock * 23.0) + sin(_sway_clock * 37.3 + 1.1) * 0.6) * shake
+		camera.rotation.y += (sin(_sway_clock * 19.0 + 2.0) + sin(_sway_clock * 31.7) * 0.6) * shake
 	camera.fov = lerpf(_fov + fov_punch, scope_fov, smoothstep(0.0, 1.0, scope))
 
 

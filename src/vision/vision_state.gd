@@ -387,6 +387,9 @@ func dry_film_amount() -> float:
 ## The lids closed and opened: a fresh tear film.
 func blink() -> void:
 	tear_film = 0.0
+	# There are no eye drops any more: a good blink wets a LASIK eye again, for a while.
+	if aid == &"lasik" and lasik_clock > LASIK_CRISP_S:
+		lasik_clock = LASIK_CRISP_S * 0.5
 
 
 func tunnel_amount() -> float:
@@ -437,7 +440,7 @@ func readout() -> PackedStringArray:
 		if dryness() <= 0.0:
 			out.append("LASIK   crisp for %ds" % ceili(LASIK_CRISP_S - lasik_clock))
 		else:
-			out.append("LASIK   DRY EYE %d%%   find eye drops" % roundi(dryness() * 100.0))
+			out.append("LASIK   DRY EYE %d%%   blink to clear (squint)" % roundi(dryness() * 100.0))
 	elif aid == &"contacts":
 		if wear_left > 0.0:
 			out.append("CONTACTS %s D   %ds safe wear" % [signed(lens_power), ceili(wear_left)])
